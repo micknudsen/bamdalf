@@ -162,16 +162,21 @@ public final class ViewerSession {
         inspect(position, referenceBase: referenceBase)
     }
 
-    private func inspect(_ position: GenomicInterval, referenceBase: UInt8?) {
-        guard let bam, let contig = bam.references.contig(named: position.reference) else { return }
+    private func inspectionQuery(at position: GenomicInterval) -> GenomicInterval? {
+        guard let contig = bam?.references.contig(named: position.reference) else { return nil }
         // A leading insertion on an alignment starting at the next base supports this boundary.
-        let query = GenomicInterval(reference: position.reference, start: position.start,
-                                    end: min(position.start + 1, contig.length))
+        return GenomicInterval(reference: position.reference, start: position.start,
+                               end: position.start < contig.length ? position.start + 1 : position.start)
+    }
+
+    private func inspect(_ position: GenomicInterval, referenceBase: UInt8?) {
+        guard let bam, let query = inspectionQuery(at: position) else { return }
         inspectionTask?.cancel()
         var selected = PileupInspection(position: position, reference: referenceBase)
         inspection = selected
         let reference = selectedReference
         inspectionTask = Task {
+            var pointRead: [Alignment]?
             do {
                 if let reference, selected.reference == nil {
                     let bases = try await loadReferenceRegion(reference, position)
@@ -187,6 +192,7 @@ public final class ViewerSession {
                     let loaded = try await loadRegion(bam, query)
                     try Task.checkCancellation()
                     records = RegionalData.eligible(loaded, for: query)
+                    pointRead = records
                 }
                 selected.status = .ready(BaseCounts(records: records, position: position.start, reference: selected.reference))
             } catch {
@@ -194,6 +200,10 @@ public final class ViewerSession {
             }
             guard !Task.isCancelled, self.bam === bam, selectedReference === reference else { return }
             inspection = selected
+            if let pointRead {
+                admit(pointRead, for: query)
+                refreshLoadingCoverage()
+            }
         }
     }
 
@@ -428,6 +438,7 @@ public final class ViewerSession {
         origin.indexChoice = presentation.indexChoice
         origin.openError = presentation.openError
         presentation = origin
+        refreshLoadingCoverage()
         return (origin, completion)
     }
 
@@ -514,6 +525,21 @@ public final class ViewerSession {
                                       maximumBytes: prefetch.maximumBytes, chunkBases: prefetch.chunkBases)
         }
         if refreshPreview { refreshDragPreview() }
+        refreshInspection(afterReading: interval)
+    }
+
+    private func refreshInspection(afterReading interval: GenomicInterval) {
+        guard var selected = inspection else { return }
+        if case .ready = selected.status { return }
+        guard selectedReference == nil || selected.reference != nil,
+              let query = inspectionQuery(at: selected.position), interval.distance(to: query) == 0 else { return }
+        let available = regionalData.available(for: query)
+        guard available.missing.isEmpty else { return }
+        // The region supplied the exact counts before the independent point read.
+        inspectionTask?.cancel()
+        inspectionTask = nil
+        selected.status = .ready(BaseCounts(records: available.records, position: query.start, reference: selected.reference))
+        inspection = selected
     }
 
     private var previewRequired: GenomicInterval? {
@@ -670,6 +696,12 @@ public final class ViewerSession {
         return .ready(BaseDepths(in: visible, records: records))
     }
 
+    private func refreshLoadingCoverage() {
+        guard dragOrigin == nil, case .loading? = presentation.coverage, let target = presentation.target,
+              regionalData.missingCoverage(for: target).isEmpty else { return }
+        presentation.coverage = .ready(BaseDepths(in: target, records: regionalData.available(for: target).records))
+    }
+
     private func loadTarget(_ target: GenomicInterval, preservingPanContinuity: Bool, prefetchAfterLoad: Bool) -> Task<Void, Never>? {
         if prefetchAfterLoad { retirePrefetch() }
         regionalTask?.cancel()
@@ -699,7 +731,8 @@ public final class ViewerSession {
         next.referenceBases = nil
         next.isLoading = detail != nil || !available.missing.isEmpty
         next.isAlignmentSuppressed = suppressed
-        next.coverage = coverage(for: target, visible: target, records: available.missing.isEmpty ? available.records : nil)
+        next.coverage = coverage(for: target, visible: target, records:
+            available.missing.contains { $0.distance(to: target) == 0 } ? nil : available.records)
         let selected = sampling.select(suppressed ? [] : RegionalData.visible(available.records, in: target))
         next.alignments = Self.pack(selected.records, retaining: continuous ? presentation.alignments : [])
         next.isDownsampled = selected.isDownsampled
@@ -740,6 +773,10 @@ public final class ViewerSession {
                     let loaded = try await loadRegion(queryBAM, missing)
                     guard self.bam === queryBAM else { return }
                     admit(loaded, for: missing)
+                    // A superseded read or an intermediate gap can finish the active visible interval.
+                    if regionalRequestID != requestID || index + 1 < available.missing.count {
+                        refreshLoadingCoverage()
+                    }
                     guard regionalRequestID == requestID else { return }
                     records = RegionalData.eligible(records + loaded, for: required)
                     if !suppressed && dragOrigin == nil && index + 1 < available.missing.count {
@@ -787,7 +824,9 @@ public final class ViewerSession {
                 }
             }
             let target = presentation.target!
-            presentation.coverage = coverage(for: target, visible: target, records: records)
+            if case .loading? = presentation.coverage {
+                presentation.coverage = .ready(BaseDepths(in: target, records: records))
+            }
             let selected = sampling.select(presentation.isAlignmentSuppressed ? [] : RegionalData.visible(records, in: target))
             presentation.alignments = Self.pack(selected.records, retaining: presentation.alignments)
             presentation.isDownsampled = selected.isDownsampled

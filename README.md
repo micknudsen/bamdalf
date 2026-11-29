@@ -10,7 +10,7 @@ soft clips. Scroll vertically to see more reads. If a region fails to load,
 the viewer restores the previous successful view.
 
 Use the toolbar arrows to pan and the **+** and **−** buttons to zoom. In the
-alignment area, drag horizontally to pan, double-click to zoom in around a
+alignment area or coverage track, drag horizontally to pan, double-click to zoom in around a
 base, or Option-click to zoom out. Nearby pans reuse loaded data and preserve
 retained rows and vertical scrolling. Views wider than 10,000 bases show the
 ruler and prompt you to zoom in to see alignments.
@@ -25,6 +25,11 @@ follow the selected base as you pan or zoom. If you leave the interval or
 visit another contig, the panel keeps the coordinate and counts and shows
 **outside current view**. Click another base to inspect it, or use **Close**
 to clear the selection and return the space to the pileup.
+
+While the track shows **Loading coverage…**, click a column to inspect its
+coordinate. The panel fills in the counts as soon as that position is ready.
+The bars and scale appear together once the whole visible interval has been
+measured. A maximum of **0×** means every visible position has zero base depth.
 
 Opening, replacing, or closing a reference updates the selected position in
 place, even offscreen. An unambiguous reference base resolves stored `=`

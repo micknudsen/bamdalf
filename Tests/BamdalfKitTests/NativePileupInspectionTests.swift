@@ -33,6 +33,188 @@ struct NativePileupInspectionTests {
     }
 
     @Test
+    func coverageNavigationUsesPointerGesturesAndOnlyWaitsForVisibleBases() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let gate = RegionGate()
+        let session = ViewerSession(prefetch: .disabled, loadRegion: { file, interval in
+            if interval.start == 371 { await gate.pause(371) }
+            return try await file.alignments(in: interval)
+        })
+        let viewer = try await InspectionWindow(files: files, session: session)
+        defer { viewer.window.close() }
+        await viewer.navigate("tiny:81-120")
+        let track = try viewer.coverageTrack()
+        try viewer.click(100, in: track)
+        let counts = "Base depth 100   A 90 (90%)   C 0 (0%)   G 0 (0%)   T 10 (10%)"
+        try await viewer.expectPanel("tiny:100", counts)
+
+        try viewer.drag(from: 111, to: 101, in: track)
+        let pan = session.submitInterval()
+        await gate.waitFor(371)
+        #expect(session.presentation.target?.formatted == "tiny:91-130")
+        // The alignment tail search is still reading outside the complete visible interval.
+        #expect(track.accessibilityValue() as? String == "100×")
+        await gate.release(371)
+        await pan?.value
+        try viewer.click(115, in: track)
+        try viewer.click(115, in: track, count: 2)
+        #expect(session.presentation.target?.formatted == "tiny:105-124")
+        try viewer.click(118, in: track, modifiers: .option)
+        #expect(session.presentation.target?.formatted == "tiny:98-137")
+        await session.submitInterval()?.value
+        try await viewer.finishGesture()
+        try await viewer.expectPanel("tiny:100", counts)
+    }
+
+    @Test
+    func overlappingReadMeasuresTheNewVisibleIntervalBeforeItsTailSearchFinishes() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let gate = RegionGate()
+        let session = ViewerSession(prefetch: .disabled, loadRegion: { file, interval in
+            let records = try await file.alignments(in: interval)
+            await gate.pause(interval.end)
+            return records
+        })
+        let viewer = try await InspectionWindow(files: files, session: session)
+        defer { viewer.window.close() }
+        session.editInterval("tiny:81-120")
+        let opening = session.submitInterval()
+        await gate.waitFor(370)
+        let track = try viewer.coverageTrack()
+        #expect(track.accessibilityValue() as? String == "Loading coverage…")
+        try viewer.drag(from: 115, to: 95, in: track)
+        let pan = session.submitInterval()
+        await gate.waitFor(390)
+        #expect(session.presentation.target?.formatted == "tiny:101-140")
+        #expect(track.accessibilityValue() as? String == "Loading coverage…")
+        await gate.release(370)
+        await opening?.value
+        #expect(track.accessibilityValue() as? String == "0×")
+        await gate.release(390)
+        await pan?.value
+        #expect(track.accessibilityValue() as? String == "0×")
+    }
+
+    @Test
+    func pointReadCompletesCoverageForTheOnlyVisibleBase() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let gate = RegionGate()
+        let session = ViewerSession(prefetch: .disabled, loadRegion: { file, interval in
+            if interval.end == 350 { await gate.pause(350) }
+            return try await file.alignments(in: interval)
+        })
+        let viewer = try await InspectionWindow(files: files, session: session)
+        defer { viewer.window.close() }
+        session.editInterval("tiny:100-100")
+        let region = session.submitInterval()
+        await gate.waitFor(350)
+        let track = try viewer.coverageTrack()
+        #expect(track.accessibilityValue() as? String == "Loading coverage…")
+        try viewer.click(100, in: track)
+        try await viewer.expectPanel("tiny:100", "Base depth 100   A 90 (90%)   C 0 (0%)   G 0 (0%)   T 10 (10%)")
+        #expect(track.accessibilityValue() as? String == "100×")
+        await gate.release(350)
+        await region?.value
+    }
+
+    @Test
+    func activeIntervalAndPositionWinWhenOlderCoverageReadsFinishLast() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let gate = RegionGate()
+        let session = ViewerSession(prefetch: .disabled, loadRegion: { file, interval in
+            let records = try await file.alignments(in: interval)
+            // Hold the actual data after reading, even if the caller later cancels.
+            if [660, 770, 401, 411].contains(interval.end) { await gate.pause(interval.end) }
+            return records
+        })
+        let viewer = try await InspectionWindow(files: files, session: session)
+        defer { viewer.window.close() }
+        await viewer.navigate("tiny:1-100")
+        session.editInterval("tiny:291-410")
+        let oldRegion = session.submitInterval()
+        await gate.waitFor(660)
+        let track = try viewer.coverageTrack()
+        #expect(track.accessibilityValue() as? String == "Loading coverage…")
+        // The cached peak at 300 must stay blank while the right edge is unknown.
+        func pixel(_ image: NSBitmapImageRep, base: Int, start: Int) -> NSColor? {
+            image.colorAt(x: Int((Double(base - start) + 0.5) * track.bounds.width / 120), y: 53)
+        }
+        let partial = try renderTrackBitmap(in: track, window: viewer.window, height: 54)
+        #expect(pixel(partial, base: 300, start: 291) == pixel(partial, base: 310, start: 291))
+        try viewer.click(400, in: track)
+        try await viewer.expectPanel("tiny:400", "Loading…")
+        let oldPosition = session.inspectionTask
+        await gate.waitFor(401)
+        try viewer.drag(from: 405, to: 295, in: track)
+        let newRegion = session.submitInterval()
+        await gate.waitFor(770)
+        #expect(session.presentation.target?.formatted == "tiny:401-520")
+        #expect(track.accessibilityValue() as? String == "Loading coverage…")
+        try viewer.click(410, in: track)
+        try await viewer.expectPanel("tiny:410", "Loading…")
+        let newPosition = session.inspectionTask
+        await gate.waitFor(411)
+        await gate.release(770)
+        await newRegion?.value
+        let counts = "Base depth 1   A 1 (100%)   C 0 (0%)   G 0 (0%)   T 0 (0%)   Insertion after this base 2"
+        #expect(viewer.hasLabel(counts), "The interval completed the counts while the point read is still held")
+        await gate.release(411)
+        await newPosition?.value
+        await gate.release(401)
+        await oldPosition?.value
+        await gate.release(660)
+        await oldRegion?.value
+        try await viewer.expectPanel("tiny:410", counts)
+        #expect(track.accessibilityValue() as? String == "10×")
+        let ready = try renderTrackBitmap(in: track, window: viewer.window, height: 54)
+        #expect(pixel(ready, base: 500, start: 401) != pixel(ready, base: 499, start: 401))
+        #expect(viewer.window.attachedSheet == nil)
+    }
+
+    @Test
+    func failedCoverageReadRestoresTheMeasuredTrackAndShowsOneRegionAlert() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let gate = RegionGate()
+        let session = ViewerSession(prefetch: .disabled, loadRegion: { file, interval in
+            if interval.start == 16_751 { await gate.pause(16_751) }
+            return try await file.alignments(in: interval)
+        })
+        try await files.openedSession(fixture: "missing-cigar", session: session)
+        let viewer = try InspectionWindow(session: session)
+        defer {
+            if let sheet = viewer.window.attachedSheet { viewer.window.endSheet(sheet) }
+            viewer.window.close()
+        }
+        await viewer.navigate("tiny:101-110")
+        let track = try viewer.coverageTrack()
+        #expect(track.accessibilityValue() as? String == "1×")
+        session.editInterval("tiny:17001-17010")
+        let region = session.submitInterval()
+        await gate.waitFor(16_751)
+        #expect(track.accessibilityValue() as? String == "Loading coverage…")
+        try viewer.click(17_001, in: track)
+        try await viewer.expectPanel("tiny:17,001", "Counts unavailable")
+        #expect(viewer.window.attachedSheet == nil)
+        await gate.release(16_751)
+        await region?.value
+        #expect(session.presentation.regionalError?.interval.formatted == "tiny:17,001-17,010")
+        #expect(session.presentation.target?.formatted == "tiny:101-110")
+        #expect(track.accessibilityValue() as? String == "1×")
+        let alert = try #require(viewer.window.attachedSheet)
+        #expect(viewer.window.sheets.count == 1)
+        viewer.window.endSheet(alert, returnCode: .alertFirstButtonReturn)
+        await viewer.navigate("tiny:120-129")
+        #expect(viewer.window.attachedSheet == nil)
+        #expect(track.accessibilityValue() as? String == "0×")
+        try await viewer.expectPanel("tiny:17,001", "Counts unavailable")
+    }
+
+    @Test
     func coverageScaleFollowsTheVisiblePeak() async throws {
         let files = try FixtureFiles()
         defer { files.remove() }
@@ -662,13 +844,14 @@ private struct InspectionWindow {
         try #require(visibleViews(in: workspace).first { $0.accessibilityLabel() == "Coverage" })
     }
 
-    func drag(from start: Int64, to end: Int64) throws {
-        let down = try event(.leftMouseDown, position: start)
-        let drag = try event(.leftMouseDragged, position: end)
-        let up = try event(.leftMouseUp, position: end)
-        stack.mouseDown(with: down)
-        stack.mouseDragged(with: drag)
-        stack.mouseUp(with: up)
+    func drag(from start: Int64, to end: Int64, in view: NSView? = nil) throws {
+        let track = view ?? stack
+        let down = try event(.leftMouseDown, position: start, in: track)
+        let drag = try event(.leftMouseDragged, position: end, in: track)
+        let up = try event(.leftMouseUp, position: end, in: track)
+        track.mouseDown(with: down)
+        track.mouseDragged(with: drag)
+        track.mouseUp(with: up)
     }
 
     func event(_ type: NSEvent.EventType, position: Int64, in view: NSView? = nil, xOffset: CGFloat = 0, y: CGFloat = 8, count: Int = 1,
