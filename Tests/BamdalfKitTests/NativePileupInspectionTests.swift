@@ -17,8 +17,7 @@ struct NativePileupInspectionTests {
         let canonical = try files.reference("canonical.bref", fasta: inspectionReference("C"))
         let ambiguous = try files.reference("ambiguous.bref", fasta: inspectionReference("N"))
         var chosen = canonical
-        let controller = ViewerWindowController(session: session) { _, _, complete in complete(chosen) }
-        let viewer = try InspectionWindow(controller: controller)
+        let viewer = try InspectionWindow(session: session) { _, _, complete in complete(chosen) }
         defer { viewer.window.close() }
         try await viewer.enterInterval("tiny:291-328")
         let row = try #require(session.presentation.alignments.first { $0.name == "equals" }?.row)
@@ -29,16 +28,16 @@ struct NativePileupInspectionTests {
         try await viewer.expectPanel("equals", unresolved + quality)
 
         try await viewer.enterInterval("other_reference:191-228")
-        controller.openReference(nil)
+        viewer.controller.openReference(nil)
         try await viewer.expectPanel("equals", summary + "Read C (stored as =) · Reference C" + quality)
         #expect(viewer.hasLabel("outside current view"))
-        while session.presentation.isOpening { await Task.yield() }
+        try await viewer.waitForFileAction()
         chosen = ambiguous
-        controller.openReference(nil)
+        viewer.controller.openReference(nil)
         try await viewer.expectPanel("equals", unresolved + " · Reference N" + quality)
         #expect(viewer.hasLabel("outside current view"))
-        while session.presentation.isOpening { await Task.yield() }
-        controller.closeReference(nil)
+        try await viewer.waitForFileAction()
+        viewer.controller.closeReference(nil)
         try await viewer.expectPanel("equals", unresolved + quality)
         #expect(viewer.hasLabel("outside current view"))
     }
@@ -112,7 +111,7 @@ struct NativePileupInspectionTests {
         viewer.controller.openBAM(nil)
         let chooser = try #require(viewer.window.attachedSheet as? NSOpenPanel)
         chooser.cancel(nil)
-        while viewer.window.attachedSheet === chooser { await Task.yield() }
+        try await viewer.waitForFileAction()
         try await viewer.expectPanel("pair1", detail)
         await viewer.controller.openBAM(at: files.directory.appendingPathComponent("missing.bam"))
         let error = try #require(viewer.window.attachedSheet)
@@ -1319,14 +1318,14 @@ private struct InspectionWindow {
         try self.init(session: opened)
     }
 
-    init(session: ViewerSession) throws {
+    init(session: ViewerSession, presentReferencePanel: ViewerWindowController.PresentReferencePanel? = nil) throws {
         _ = NSApplication.shared
-        try self.init(controller: ViewerWindowController(session: session))
-    }
-
-    init(controller: ViewerWindowController) throws {
-        self.controller = controller
-        self.session = controller.session
+        self.session = session
+        if let presentReferencePanel {
+            controller = ViewerWindowController(session: session, presentReferencePanel: presentReferencePanel)
+        } else {
+            controller = ViewerWindowController(session: session)
+        }
         controller.showWindow(nil)
         window = try #require(controller.window)
         window.setContentSize(NSSize(width: 640, height: 400))
@@ -1340,6 +1339,14 @@ private struct InspectionWindow {
     func navigate(_ interval: String) async {
         session.editInterval(interval)
         await session.submitInterval()?.value
+    }
+
+    func waitForFileAction() async throws {
+        let deadline = ContinuousClock.now + .seconds(4)
+        while (session.presentation.isOpening || window.attachedSheet != nil) && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(!session.presentation.isOpening && window.attachedSheet == nil)
     }
 
     func enterInterval(_ interval: String) async throws {
