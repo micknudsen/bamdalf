@@ -129,7 +129,13 @@ struct AlignmentInspection {
             location = "\(contig):\(formatCoordinate(hit.column))"
         }
         var baseFields = [location]
-        if let letter {
+        if segment.kind == .aligned, letter == UInt8(ascii: "=") {
+            if let base = reference.flatMap({ CanonicalBase($0) }) {
+                baseFields.append("Read \(UnicodeScalar(base.rawValue)) (stored as =)")
+            } else {
+                baseFields.append("Read = (matches reference)")
+            }
+        } else if let letter {
             baseFields.append("Read \(UnicodeScalar(letter))")
         } else {
             baseFields.append("Read sequence unavailable")
