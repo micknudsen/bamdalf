@@ -6,9 +6,10 @@ import subprocess
 from pathlib import Path
 
 from oracle import reference_dictionary, region_records
+from routes import build as reference_routes
 
 
-def peak_depth(bam, start, width):
+def base_depths(bam, start, width):
     """Count aligned query bases from the independent BAM decoder for the destination."""
     references, _ = reference_dictionary(bam)
     depths = [0] * width
@@ -20,25 +21,23 @@ def peak_depth(bam, start, width):
                     depths[coordinate - start] += 1
             if op in (0, 2, 3, 7, 8):
                 pos += length
-    maximum = max(depths)
-    return dict(maximum=maximum, peak_offset=depths.index(maximum))
+    return depths
 
 
 def cases(bundle):
-    historical = json.loads((Path(__file__).resolve().parents[1] / "prefetch-qualification-v1.json").read_text())
-    routes = {case["id"]: case for case in historical["cases"]}
+    routes = {case["id"]: case for case in reference_routes()["cases"]}
     for region in ("ordinary_a", "original_dense"):
-        source = routes[f"uncached_{region}_1000_enabled"]
         for width in (100, 1000):
-            start = 29_892_101 if region == "original_dense" else {100: 10_000_001, 1000: 10_024_501}[width]
+            source = routes[f"uncached_{region}_{width}_bam"]
+            interval = source["steps"][0]["interval"]
+            start = int(interval.split(":")[1].split("-")[0])
             destination = start + width // 2
-            peak = peak_depth(Path(source["bam"]), destination, width)
-            interval = f"chr20:{start}-{start + width - 1}"
+            depths = base_depths(Path(source["bam"]), destination, width)
             for mode in ("bam", "paired"):
                 case = dict(id=f"{region}_{width}_{mode}", bam=source["bam"], complete_regions=source["complete_regions"],
                             repetitions=20, fresh_session=True, prefetch_enabled=True,
                             setup=[dict(id="load", action="type", interval=interval, expected_interval=interval)],
-                            steps=[dict(id="pan", action="pan_right", expected_coverage=peak,
+                            steps=[dict(id="pan", action="pan_right", expected_depths=depths,
                                         expected_interval=f"chr20:{destination}-{destination + width - 1}")])
                 if mode == "paired":
                     case["reference_bundle"] = str(bundle)

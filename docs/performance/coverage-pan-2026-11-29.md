@@ -12,7 +12,7 @@ The coverage and alignment click targets are ready to ship together on the teste
 | Source ownership | Opening, replacing and closing the reference updated an offscreen stored equals sign. Delayed reads respected newer selections. Canceling or failing a BAM open kept the selection. Successfully replacing the BAM cleared it even for a matching record in the new file. |
 | Coverage readiness and failure | Delayed real reads showed loading over incomplete coverage. A click opened pending counts and then displayed exact counts. Older reads left the new interval and selection intact. A malformed required read restored the previous successful track and produced one region alert. A completed empty interval showed 0×. |
 
-The [native inspection suite](../../Tests/BamdalfKitTests/NativePileupInspectionTests.swift) uses the AppKit window, indexed [inspection](../../Tests/BamdalfKitTests/Fixtures/inspection.sam) and [event](../../Tests/BamdalfKitTests/Fixtures/inspection-events.sam) fixtures, plus `sampling`, `rows`, `alignments`, `opening` and `missing-cigar` for their respective cases. The two-click fixture pins the display sample to include the known T. Independent bitmap checks exercise bar scaling, record outlines and base/event markers. Real indexed reads with controlled completion order cover loading and stale-result transitions.
+All 38 tests in the [native inspection suite](../../Tests/BamdalfKitTests/NativePileupInspectionTests.swift) passed locally in 79.208 seconds. They exercise the AppKit window with indexed [inspection](../../Tests/BamdalfKitTests/Fixtures/inspection.sam) and [event](../../Tests/BamdalfKitTests/Fixtures/inspection-events.sam) fixtures, plus `sampling`, `rows`, `alignments`, `opening` and `missing-cigar` for their respective cases. The two-click fixture pins the display sample to include the known T. Independent bitmap checks exercise bar scaling, record outlines and base/event markers. Real indexed reads with controlled completion order cover loading and stale-result transitions.
 
 ## Same-pan timings
 
@@ -20,16 +20,16 @@ Each row contains **20 fresh sessions**. Times are milliseconds from dispatch of
 
 | Region | Bases | Source | Scale | Movement first / p95 / max (ms) | Complete coverage first / p95 / max (ms) | Complete on first moved frame |
 | --- | ---: | --- | ---: | ---: | ---: | ---: |
-| Ordinary A | 100 | BAM | 85× | 6.2 / 5.8 / 6.2 | 6.2 / 5.8 / 6.2 | 20/20 |
-| Ordinary A | 100 | BAM + reference | 85× | 5.9 / 6.1 / 6.2 | 5.9 / 6.1 / 6.2 | 20/20 |
-| Ordinary A | 1,000 | BAM | 148× | 7.1 / 6.7 / 7.1 | 45.4 / 22.4 / 45.4 | 0/20 |
-| Ordinary A | 1,000 | BAM + reference | 148× | 6.8 / 7.4 / 7.8 | 45.5 / 27.7 / 45.5 | 0/20 |
-| Original dense | 100 | BAM | 1,007× | 8.6 / 7.8 / 8.6 | 8.6 / 7.8 / 8.6 | 20/20 |
-| Original dense | 100 | BAM + reference | 1,007× | 8.4 / 7.8 / 8.4 | 8.4 / 7.8 / 8.4 | 20/20 |
-| Original dense | 1,000 | BAM | 2,053× | 15.8 / 16.3 / 16.4 | 111.0 / 65.0 / 111.0 | 0/20 |
-| Original dense | 1,000 | BAM + reference | 2,053× | 16.6 / 15.9 / 16.6 | 114.6 / 65.5 / 114.6 | 0/20 |
+| Ordinary A | 100 | BAM | 85× | 6.0 / 6.0 / 6.1 | 6.0 / 6.0 / 6.1 | 20/20 |
+| Ordinary A | 100 | BAM + reference | 85× | 5.7 / 5.7 / 5.7 | 5.7 / 5.7 / 5.7 | 20/20 |
+| Ordinary A | 1,000 | BAM | 148× | 7.2 / 7.2 / 7.2 | 45.3 / 28.3 / 45.3 | 0/20 |
+| Ordinary A | 1,000 | BAM + reference | 148× | 7.4 / 7.4 / 7.4 | 51.9 / 28.3 / 51.9 | 0/20 |
+| Original dense | 100 | BAM | 1,007× | 9.1 / 7.9 / 9.1 | 9.1 / 7.9 / 9.1 | 20/20 |
+| Original dense | 100 | BAM + reference | 1,007× | 8.5 / 7.9 / 8.5 | 8.5 / 7.9 / 8.5 | 20/20 |
+| Original dense | 1,000 | BAM | 2,053× | 16.2 / 16.2 / 16.2 | 111.0 / 67.1 / 111.0 | 0/20 |
+| Original dense | 1,000 | BAM + reference | 2,053× | 16.5 / 17.0 / 17.1 | 116.4 / 70.2 / 116.4 | 0/20 |
 
-The highest p95 for complete coverage was 65.5 ms in the dense, paired 1,000-base case. Its first trial took 114.6 ms. Dense BAM-only also exceeded 100 ms on its first trial. The distinction between p95 and a per-pan maximum matters when choosing a limit. These observations describe the specified machine, regions and toolbar route.
+The dense 1,000-base paired sessions had a complete-coverage p95 of 70.2 ms. The first paired trial took 116.4 ms, and the first BAM-only trial took 111.0 ms. The distinction between p95 and a per-pan maximum matters when choosing a limit. These observations describe the specified machine, regions and toolbar route.
 
 ## Measurement conditions
 
@@ -37,8 +37,8 @@ The highest p95 for complete coverage was 65.5 ms in the dense, paired 1,000-bas
 - The ordinary A panels start at chr20:10,000,001 (100 bases) and chr20:10,024,501 (1,000 bases) in the derived nominal 100× HG002 BAM. Both original dense panels start at chr20:29,892,101 in the nominal 300× source. Pan right advances 50 or 500 bases. BAM and BAI hashes matched the [pinned inputs](../../Benchmarks/prefetch-qualification-v1.json). Paired sessions used the named GRCh38 [creation trial 1 bundle](reference-creation-protocol-2026-11-21.md), SHA-256 `3ec1b30d17aba361e9ebf44770420ed566c988ca53b1fbeea06c117ed2c6eade`.
 - One process per region, width and source mode, in sequence. Each trial opens a fresh session, enters the starting interval and waits for the initial native draw before panning. Production prefetch runs normally with no wait for optional retrieval. The production sampling budget uses seed 42. Input checksums warmed the uncontrolled OS file cache. Builds, tests and other benchmarks ran separately.
 - The timer starts immediately before dispatch to the native toolbar control. The first frame ends after synchronous window layout/display and rasterization of the alignment viewport, ruler and its labels, selected reference row and coverage track. The observer verifies that the drawn ruler changed. If the complete scale appears in that frame, both endpoints share its timestamp. Otherwise the observer waits for the loading label to change, then rasters the complete frame and timestamps it against the original start. Polling uses a 1 ms sleep, subject to scheduler delay. Input-queue delivery, compositor and physical display latency are outside this measurement.
-- The [independent decoder](../../Benchmarks/ReferenceQualification/oracle.py) supplies eligible aligned query bases. Each pan verifies its destination interval, numeric maximum, legend ink and a full-height bar at an independently calculated peak position. Pixel checks and logging take place after the endpoints. Every trial issued one required BAM query. At 100 bases the already available records covered the visible interval while the larger required search could finish.
-- Measured driver SHA-256 `ee9fcc9feff044d3a13ef6f554ccde744ce87fbf2c2c7e4485bdbf3eaccc3f11`. The [route generator](../../Benchmarks/ReferenceQualification/coverage-pan.py) records the expanded protocol, per-case completion, environment, native samples and query logs in a fresh output directory.
+- The [independent decoder](../../Benchmarks/ReferenceQualification/oracle.py) supplies eligible aligned query bases. Each pan verifies its destination interval, numeric maximum and visible scale legend. After both timestamps, the driver checks the coverage bitmap against independently decoded depths for every destination base, including the newly exposed half. Each central device-pixel column must show bar ink below the expected height and background above it, allowing one device pixel at the antialiased boundary. Every trial issued one required BAM query. At 100 bases the already available records covered the visible interval while the larger required search could finish.
+- Measured driver SHA-256 `9448fd7840c81c145c76d909bac771cc9b8e9a729c5b0af584f1931a666fa79b`. The [route generator](../../Benchmarks/ReferenceQualification/coverage-pan.py) records the expanded protocol, per-case completion, environment, native samples and query logs in a fresh output directory.
 
 ## Reproduction
 

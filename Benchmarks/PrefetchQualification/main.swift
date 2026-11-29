@@ -37,11 +37,6 @@ struct PrefetchQualification {
         }
     }
 
-    struct ExpectedCoverage: Decodable {
-        let maximum: Int
-        let peak_offset: Int
-    }
-
     struct Step: Decodable {
         let id: String
         let action: String
@@ -56,7 +51,7 @@ struct PrefetchQualification {
         let expected_records: Int?
         let expected_queried_records: Int?
         let expected_continuity: Bool?
-        let expected_coverage: ExpectedCoverage?
+        let expected_depths: [Int]?
         let expected_scroll_change: Bool?
         let expected_selection_of: String?
         let capture: Bool?
@@ -473,9 +468,10 @@ struct PrefetchQualification {
         let surface: Surface
         let priorTicks: [String]
         let expectedLabel: String
-        let peakX: Int
+        let expectedDepths: [Int]
+        let maximum: Int
 
-        init(workspace: Workspace, expected: ExpectedCoverage) throws {
+        init(workspace: Workspace, depths: [Int]) throws {
             guard let interval = workspace.session.presentation.target,
                   let track = workspace.content.subviews.first(where: { $0.accessibilityLabel() == "Coverage" }),
                   !track.isHidden, track.bounds.height > 0,
@@ -484,32 +480,47 @@ struct PrefetchQualification {
             }
             self.track = track
             surface = try Surface(size: track.bounds.size, scale: workspace.window.backingScaleFactor)
-            priorTicks = Self.ticks(in: workspace.ruler)
-            expectedLabel = "\(expected.maximum)×"
-            let width = Double(interval.end - interval.start + 1)
-            guard expected.maximum > 0, (0..<Int(width)).contains(expected.peak_offset) else {
-                throw Failure("Invalid expected peak for coverage-visible pan")
+            priorTicks = Self.ticks(in: workspace.ruler.subviews)
+            guard depths.count == Int(interval.end - interval.start + 1),
+                  let peak = depths.max(), peak > 0, depths.allSatisfy({ $0 >= 0 }) else {
+                throw Failure("Invalid expected depth profile for coverage-visible pan")
             }
-            peakX = Int((Double(expected.peak_offset) + 0.5) * track.bounds.width * surface.scale / width)
+            expectedDepths = depths
+            maximum = peak
+            expectedLabel = "\(peak)×"
         }
 
-        private static func ticks(in ruler: NSView) -> [String] {
-            ruler.subviews.compactMap { ($0 as? NSTextField)?.stringValue }
+        private static func ticks(in views: [NSView]) -> [String] {
+            views.compactMap { ($0 as? NSTextField)?.stringValue }
         }
 
-        // Outside both timers, check that the measured bitmap includes legend
-        // ink and a full-height bar at an independently decoded peak position.
+        // Check the measured frame after both endpoints, including every
+        // newly exposed column. The transition pixel can be antialiased.
         func verifyDrawing() throws {
             let bitmap = surface.bitmap
             let scale = surface.scale
-            let background = bitmap.colorAt(x: bitmap.pixelsWide - 1, y: 0)
-            let hasLegend = (0..<Int(14 * scale)).contains { y in
+            let legendHeight = Int(14 * scale)
+            guard let background = bitmap.colorAt(x: bitmap.pixelsWide - 1, y: 0) else {
+                throw Failure("Missing native coverage bitmap")
+            }
+            let hasLegend = (0..<legendHeight).contains { y in
                 (0..<Int(60 * scale)).contains { x in bitmap.colorAt(x: x, y: y) != background }
             }
-            guard let background, hasLegend,
-                  bitmap.colorAt(x: peakX, y: Int(15 * scale)) != background,
-                  bitmap.colorAt(x: peakX, y: bitmap.pixelsHigh - 2) != background else {
-                throw Failure("Completed native frame lacks its scale legend or expected peak bar")
+            guard hasLegend else { throw Failure("Completed frame lacks its scale legend") }
+            let columnWidth = Double(bitmap.pixelsWide) / Double(expectedDepths.count)
+            guard columnWidth >= 2 else { throw Failure("Need an interior device pixel for every coverage bar") }
+            let plotHeight = Double(bitmap.pixelsHigh - legendHeight)
+            for (index, depth) in expectedDepths.enumerated() {
+                let x = Int((Double(index) + 0.5) * columnWidth)
+                let top = Double(bitmap.pixelsHigh) - plotHeight * Double(depth) / Double(maximum)
+                for y in legendHeight..<bitmap.pixelsHigh {
+                    let distance = Double(y) + 0.5 - top
+                    if abs(distance) <= 1 { continue }
+                    let hasBar = bitmap.colorAt(x: x, y: y) != background
+                    guard hasBar == (distance > 0) else {
+                        throw Failure("Incorrect coverage bar at offset \(index), pixel \(y), decoded depth \(depth)")
+                    }
+                }
             }
         }
 
@@ -520,17 +531,21 @@ struct PrefetchQualification {
                 return (wallSeconds() - start) * 1000
             }
             let movement = drawFrame()
-            let ticks = Self.ticks(in: workspace.ruler)
-            guard !ticks.isEmpty, ticks != priorTicks else { throw Failure("Pan did not draw a changed genomic ruler") }
-            if track.accessibilityValue() as? String == expectedLabel { return (movement, movement) }
-            while track.accessibilityValue() as? String == "Loading coverage…" {
-                guard wallSeconds() - start < 30 else { throw Failure("Timed out waiting for coverage") }
-                try await Task.sleep(for: .milliseconds(1))
+            let firstFrameLabels = workspace.ruler.subviews
+            var coverage = movement
+            if track.accessibilityValue() as? String == "Loading coverage…" {
+                repeat {
+                    guard wallSeconds() - start < 30 else { throw Failure("Timed out waiting for coverage") }
+                    try await Task.sleep(for: .milliseconds(1))
+                } while track.accessibilityValue() as? String == "Loading coverage…"
+                coverage = drawFrame()
             }
+            let ticks = Self.ticks(in: firstFrameLabels)
+            guard !ticks.isEmpty, ticks != priorTicks else { throw Failure("Pan did not draw a changed genomic ruler") }
             guard track.accessibilityValue() as? String == expectedLabel else {
                 throw Failure("Unexpected coverage scale after pan; expected \(expectedLabel)")
             }
-            return (movement, drawFrame())
+            return (movement, coverage)
         }
     }
 
@@ -777,7 +792,7 @@ struct PrefetchQualification {
         let before = workspace.session.presentation
         let queryBefore = await workspace.queries.snapshot()
         if step.action == "required_failure" { await workspace.queries.armRequiredFailure() }
-        let coveragePan = try step.expected_coverage.map { try CoveragePan(workspace: workspace, expected: $0) }
+        let coveragePan = try step.expected_depths.map { try CoveragePan(workspace: workspace, depths: $0) }
         let start = wallSeconds()
         try workspace.action(step)
         let pan = try await coveragePan?.observe(workspace, since: start)
