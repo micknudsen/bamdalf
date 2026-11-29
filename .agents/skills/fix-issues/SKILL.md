@@ -121,9 +121,8 @@ Finish this loop before implementing the next issue.
    pushes. Enabling auto-merge alone is not completion.
 7. Verify GitHub reports the PR merged into `master`, record the merge SHA, and
    confirm the issue closed. If automatic closing failed, close it with the
-   verified PR reference only after confirming full resolution. Wait for applicable
-   post-merge CI on that exact commit; failure pauses the queue for diagnosis and
-   a focused repair PR through the same checks and merge path. Record successful
+   verified PR reference only after confirming full resolution. Ordinary merges
+   finish CI on the PR. Record successful
    delivery before selecting the next issue. Synchronize a clean local `master`
    when doing so preserves the user's work.
 

@@ -37,7 +37,7 @@ jobs:
           fetch-depth: 0
       - name: Check version against the previous published release
         run: python3 scripts/check_release_version.py "$RELEASE_TAG"
-      - name: Validate tagged source and wait for its master CI
+      - name: Verify tagged source and its release CI result
         id: source
         shell: bash
         run: |
@@ -49,21 +49,7 @@ jobs:
             echo 'Release tags must identify a commit merged into master.' >&2
             exit 1
           fi
-          # A tag may arrive just after its commit is pushed. Allow CI to appear,
-          # then wait for that exact commit's newest master push run to succeed.
-          run_id=''
-          for attempt in {1..12}; do
-            run_id=$(gh run list --workflow ci.yml --commit "$source_sha" \
-              --branch master --event push --limit 1 --json databaseId \
-              --jq '.[0].databaseId // empty')
-            if [[ -n "$run_id" ]]; then break; fi
-            sleep 5
-          done
-          if [[ -z "$run_id" ]]; then
-            echo 'No master push CI run exists for this exact tagged commit.' >&2
-            exit 1
-          fi
-          gh run watch "$run_id" --exit-status --interval 10
+          bash scripts/check-release-ci.sh "$source_sha"
           printf 'sha=%s\n' "$source_sha" >> "$GITHUB_OUTPUT"
       - name: Build the pinned native dependency
         env:
