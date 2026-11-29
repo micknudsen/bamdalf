@@ -4,6 +4,7 @@ import AppKit
 final class PileupInspectorView: NSView {
     private let mode = NSTextField(labelWithString: "")
     private let heading = NSTextField(labelWithString: "")
+    private let mate = NSTextField(labelWithString: "")
     private let outside = NSTextField(labelWithString: "outside current view")
     private let detail = NSTextField(wrappingLabelWithString: "")
     let closeButton = NSButton(title: "Close", target: nil, action: nil)
@@ -12,9 +13,11 @@ final class PileupInspectorView: NSView {
         super.init(frame: frame)
         heading.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
         heading.lineBreakMode = .byTruncatingTail
+        heading.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        mate.setContentCompressionResistancePriority(.required, for: .horizontal)
         outside.textColor = .secondaryLabelColor
         outside.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let header = NSStackView(views: [mode, heading, outside])
+        let header = NSStackView(views: [mode, heading, mate, outside])
         header.spacing = 8
         for view in [header, detail, closeButton] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -39,6 +42,8 @@ final class PileupInspectorView: NSView {
     func show(_ inspection: PileupInspection?, columnVisible: Bool) {
         isHidden = inspection == nil
         outside.isHidden = true
+        mate.isHidden = true
+        heading.toolTip = nil
         switch inspection {
         case .depth(let depth):
             mode.stringValue = "Depth"
@@ -47,7 +52,12 @@ final class PileupInspectorView: NSView {
             outside.isHidden = columnVisible
         case .alignment(let selection):
             mode.stringValue = "Alignment"
-            heading.stringValue = selection.heading
+            heading.stringValue = selection.record.name
+            heading.toolTip = selection.record.name
+            if let label = selection.record.mateLabel {
+                mate.stringValue = label
+                mate.isHidden = false
+            }
             detail.stringValue = selection.detail
         case nil: break
         }

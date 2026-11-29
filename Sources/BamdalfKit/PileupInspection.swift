@@ -104,10 +104,6 @@ struct AlignmentInspection {
     let base: Base?
     var reference: UInt8?
 
-    var heading: String {
-        [record.name, record.mateLabel].compactMap { $0 }.joined(separator: " · ")
-    }
-
     var detail: String {
         let interval = "\(contig):\(formatCoordinate(record.referenceStart))–\(formatCoordinate(record.referenceEnd))"
         let strand = record.isReverse ? "Reverse (−)" : "Forward (+)"

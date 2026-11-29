@@ -10,7 +10,7 @@ struct NativePileupInspectionTests {
     }
 
     @Test(arguments: ["bai", "csi"])
-    func coverageAndDisplayedReadShareOnePanel(index: String) async throws {
+    func coverageAndDisplayedAlignmentShareOnePanel(index: String) async throws {
         let files = try FixtureFiles()
         defer { files.remove() }
         let session = ViewerSession(prefetch: .disabled, samplingGroupBudget: 20, samplingSeed: { 42 },
@@ -20,13 +20,13 @@ struct NativePileupInspectionTests {
         await viewer.navigate("tiny:81-120")
         let displayed = session.presentation.alignments
         try #require(displayed.count == 20)
-        let read = try #require(displayed.first { $0.name == "sample91" })
+        let alignment = try #require(displayed.first { $0.name == "sample91" })
         let coverage = try viewer.coverageTrack()
         try viewer.click(100, in: coverage)
         let depth = "Base depth 100   A 90 (90%)   C 0 (0%)   G 0 (0%)   T 10 (10%)"
         try await viewer.expectPanel("tiny:100", depth)
-        viewer.scroll.contentView.scroll(to: NSPoint(x: 0, y: CGFloat(read.row) * 18))
-        try viewer.click(100, in: viewer.stack, y: CGFloat(read.row) * 18 + 8 - viewer.stack.visibleRect.minY)
+        viewer.scroll.contentView.scroll(to: NSPoint(x: 0, y: CGFloat(alignment.row) * 18))
+        try viewer.click(100, in: viewer.stack, y: CGFloat(alignment.row) * 18 + 8 - viewer.stack.visibleRect.minY)
         try await viewer.expectPanel("sample91", "Primary · tiny:100–100 · Reverse (−) · CIGAR 1M · MAPQ 0\ntiny:100 · Read T · Base quality 0")
         #expect(viewer.hasLabel("Alignment"))
         #expect(!viewer.hasLabel(depth))
@@ -50,6 +50,7 @@ struct NativePileupInspectionTests {
         let original = try renderAlignmentBitmap(in: viewer.stack, window: viewer.window)
         let summary = "Primary · tiny:101–110 · Forward (+) · CIGAR 10M · MAPQ 60"
         try viewer.click(102, in: viewer.stack)
+        try viewer.click(120, in: viewer.stack) // A separate empty-space click during the recognition delay.
         try await viewer.expectPanel("pair1", summary + "\ntiny:102 · Read C · Reference t · Base quality 40")
         let selected = try renderAlignmentBitmap(in: viewer.stack, window: viewer.window)
         // At 16 points per base, the body spans x = 160..<320, and C spans 176..<192.
@@ -86,36 +87,40 @@ struct NativePileupInspectionTests {
         await viewer.session.openReference(try files.reference("known.bref", fasta: inspectionReference("C")))
         let width = Int(viewer.stack.bounds.width)
         await viewer.navigate("tiny:801-\(800 + width)")
-        func clickRead(start: Int64, base: Int64, count: Int = 1, modifiers: NSEvent.ModifierFlags = []) throws {
+        func clickAlignment(start: Int64, base: Int64, count: Int = 1, modifiers: NSEvent.ModifierFlags = []) throws {
             let row = try #require(viewer.session.presentation.alignments.first { $0.referenceStart == start }?.row)
             try viewer.click(base, in: viewer.stack, y: CGFloat(row * 18 + 9), count: count, modifiers: modifiers)
         }
-        try clickRead(start: 810, base: 812)
+        try clickAlignment(start: 810, base: 812)
+        let name = String(repeating: "template-", count: 18) + "mates"
         let first = "Primary · tiny:810–813 · Forward (+) · CIGAR 2M1I2M · MAPQ unavailable (255)"
-        try await viewer.expectPanel("mates · Read 1", first + "\ntiny:812 · Read C · Reference C · Base quality 34")
-        try clickRead(start: 812, base: 813)
+        try await viewer.expectPanel(name, first + "\ntiny:812 · Read C · Reference C · Base quality 34")
+        let mate = try #require(viewer.visibleViews(in: viewer.workspace).compactMap { $0 as? NSTextField }.first { $0.stringValue == "Read 1" })
+        #expect(mate.frame.width >= mate.intrinsicContentSize.width)
+        try clickAlignment(start: 812, base: 813)
         let second = "Supplementary · tiny:812–815 · Reverse (−) · CIGAR 4M · MAPQ 0"
         let base = second + "\ntiny:813 · Read T · Reference C · Base quality unavailable"
-        try await viewer.expectPanel("mates · Read 2", base)
-        try clickRead(start: 810, base: 812)
-        try clickRead(start: 810, base: 812, count: 2)
+        try await viewer.expectPanel(name, base)
+        #expect(viewer.hasLabel("Read 2"))
+        try clickAlignment(start: 810, base: 812)
+        try clickAlignment(start: 810, base: 812, count: 2)
         try await viewer.finishGesture()
-        try await viewer.expectPanel("mates · Read 2", base)
-        try clickRead(start: 810, base: 812, modifiers: .option)
+        try await viewer.expectPanel(name, base)
+        try clickAlignment(start: 810, base: 812, modifiers: .option)
         try await viewer.finishGesture()
-        try await viewer.expectPanel("mates · Read 2", base)
+        try await viewer.expectPanel(name, base)
         try viewer.drag(from: 812, to: 814, in: viewer.stack)
         try await viewer.finishGesture()
-        try await viewer.expectPanel("mates · Read 2", base)
-        try clickRead(start: 820, base: 820)
+        try await viewer.expectPanel(name, base)
+        try clickAlignment(start: 820, base: 820)
         try await viewer.expectPanel("unknown-mate", "Primary · tiny:820–821 · Forward (+) · CIGAR 2M · MAPQ 60\ntiny:820 · Read sequence unavailable · Reference C")
         await viewer.navigate("tiny:801-\(801 + width)")
-        try clickRead(start: 812, base: 813)
-        try await viewer.expectPanel("mates · Read 2", second)
+        try clickAlignment(start: 812, base: 813)
+        try await viewer.expectPanel(name, second)
     }
 
     @Test
-    func clickedReadGetsItsReferenceBaseWhileTheViewportIsLoading() async throws {
+    func clickedAlignmentGetsItsReferenceBaseWhileTheViewportIsLoading() async throws {
         let files = try FixtureFiles()
         defer { files.remove() }
         let gate = RegionGate()
@@ -131,10 +136,23 @@ struct NativePileupInspectionTests {
         let loading = session.submitInterval()
         await gate.waitFor(92)
         try viewer.click(102, in: viewer.stack)
-        try await viewer.finishGesture()
+        try await viewer.expectPanel("pair1", "Primary · tiny:101–110 · Forward (+) · CIGAR 10M · MAPQ 60\ntiny:102 · Read C · Reference c · Base quality 40")
         await gate.release(92)
         await loading?.value
-        try await viewer.expectPanel("pair1", "Primary · tiny:101–110 · Forward (+) · CIGAR 10M · MAPQ 60\ntiny:102 · Read C · Reference c · Base quality 40")
+    }
+
+    @Test
+    func navigationDuringHeldClickDiscardsTheOldAlignmentHit() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try InspectionWindow(session: await files.openedSession())
+        defer { viewer.window.close() }
+        await viewer.navigate("tiny:91-128")
+        viewer.stack.mouseDown(with: try viewer.event(.leftMouseDown, position: 102))
+        await viewer.navigate("other_reference:191-228")
+        viewer.stack.mouseUp(with: try viewer.event(.leftMouseUp, position: 202))
+        try await viewer.finishGesture()
+        #expect(!viewer.hasLabel("Alignment"))
     }
 
     @Test(arguments: ["bai", "csi"])

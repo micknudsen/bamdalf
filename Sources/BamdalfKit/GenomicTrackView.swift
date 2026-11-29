@@ -5,10 +5,10 @@ import AppKit
 class GenomicTrackView: NSView {
     var presentation = ViewerPresentation() {
         didSet {
-            if presentation.sessionID != oldValue.sessionID {
+            if presentation.sessionID != oldValue.sessionID || presentation.target != oldValue.target {
                 cancelPendingClick()
-                dragStart = nil
             }
+            if presentation.sessionID != oldValue.sessionID { dragStart = nil }
         }
     }
     var canNavigate: (() -> Bool)?
@@ -29,7 +29,7 @@ class GenomicTrackView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         guard canNavigate?() == true, bounds.width > 0 else { return }
-        cancelPendingClick()
+        clickAction = nil
         let point = convert(event.locationInWindow, from: nil)
         let x = point.x
         if event.modifierFlags.contains(.option) {
@@ -37,6 +37,7 @@ class GenomicTrackView: NSView {
             return
         }
         if event.clickCount == 2 {
+            cancelPendingClick()
             zoomAt?(.in, Double(x / bounds.width))
             return
         }
@@ -66,6 +67,7 @@ class GenomicTrackView: NSView {
         endDrag?()
         guard let action, releasedAtStart else { return }
         // AppKit delivers a double click's first down/up as a single click.
+        pendingClick?.cancel()
         pendingClick = Task { [weak self] in
             try? await Task.sleep(for: .seconds(NSEvent.doubleClickInterval))
             guard !Task.isCancelled, let self, canNavigate?() == true,

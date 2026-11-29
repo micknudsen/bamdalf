@@ -62,6 +62,11 @@ final class GenomicAlignmentView: GenomicTrackView {
         (CGFloat(position - target.start) - presentation.previewOffsetInBases) * scale
     }
 
+    private func segmentRect(_ segment: AlignmentSegment, y: CGFloat, in target: GenomicInterval, scale: CGFloat) -> NSRect {
+        NSRect(x: columnX(segment.start, in: target, scale: scale), y: y,
+               width: CGFloat(segment.end - segment.start) * scale, height: 12)
+    }
+
     private static func pointedSegment(in record: Alignment) -> Int? {
         let block: (AlignmentSegment) -> Bool = { $0.kind == .aligned || $0.kind == .softClip }
         return record.isReverse ? record.segments.firstIndex(where: block) : record.segments.lastIndex(where: block)
@@ -77,8 +82,7 @@ final class GenomicAlignmentView: GenomicTrackView {
             guard let index = record.segments.firstIndex(where: { $0.start <= position && position < $0.end }) else { continue }
             let segment = record.segments[index]
             let y = Self.bodyY(for: row).lowerBound
-            let x = columnX(segment.start, in: target, scale: scale)
-            let rect = NSRect(x: x, y: y, width: CGFloat(segment.end - segment.start) * scale, height: 12)
+            let rect = segmentRect(segment, y: y, in: target, scale: scale)
             switch segment.kind {
             case .aligned, .softClip:
                 guard Self.bodyPath(in: rect, pointed: index == Self.pointedSegment(in: record),
@@ -107,11 +111,10 @@ final class GenomicAlignmentView: GenomicTrackView {
             let y = bodyY.lowerBound
             let point = Self.pointedSegment(in: alignment)
             for (index, segment) in alignment.segments.enumerated() {
-                let x = columnX(segment.start, in: target, scale: scale)
-                let width = CGFloat(segment.end - segment.start) * scale
+                let rect = segmentRect(segment, y: y, in: target, scale: scale)
+                let x = rect.minX
                 switch segment.kind {
                 case .aligned:
-                    let rect = NSRect(x: x, y: y, width: width, height: 12)
                     if segment.sequence == nil && presentation.referenceURL != nil {
                         NSGraphicsContext.saveGraphicsState()
                         NSBezierPath(rect: rect).addClip()
@@ -138,8 +141,8 @@ final class GenomicAlignmentView: GenomicTrackView {
                     (segment.kind == .deletion ? NSColor.labelColor : NSColor(calibratedRed: 0.40, green: 0.50, blue: 0.62, alpha: 1)).setStroke()
                     let path = NSBezierPath()
                     path.lineWidth = 1
-                    path.move(to: NSPoint(x: x, y: y + 6))
-                    path.line(to: NSPoint(x: x + width, y: y + 6))
+                    path.move(to: NSPoint(x: rect.minX, y: rect.midY))
+                    path.line(to: NSPoint(x: rect.maxX, y: rect.midY))
                     path.stroke()
                 case .insertion:
                     // Clip decoration to this record's full drawn extent. It
@@ -163,8 +166,7 @@ final class GenomicAlignmentView: GenomicTrackView {
                     if let sequence = segment.sequence {
                         NSGraphicsContext.saveGraphicsState()
                         if index == point {
-                            Self.bodyPath(in: NSRect(x: x, y: y, width: width, height: 12),
-                                          pointed: true, reverse: alignment.isReverse).addClip()
+                            Self.bodyPath(in: rect, pointed: true, reverse: alignment.isReverse).addClip()
                         }
                         let bases = Array(sequence.utf8)
                         let first = max(0, min(bases.count, Int(floor((dirtyRect.minX - x) / scale))))
@@ -175,8 +177,7 @@ final class GenomicAlignmentView: GenomicTrackView {
                         }
                         NSGraphicsContext.restoreGraphicsState()
                     } else {
-                        Self.drawOutline(in: NSRect(x: x, y: y, width: width, height: 12),
-                                         pointed: index == point, reverse: alignment.isReverse)
+                        Self.drawOutline(in: rect, pointed: index == point, reverse: alignment.isReverse)
                     }
                 }
             }

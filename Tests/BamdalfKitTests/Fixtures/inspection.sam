@@ -152,7 +152,7 @@ resolution-6	0	tiny	500	0	1M	*	0	0	C	*
 resolution-7	0	tiny	500	0	1M	*	0	0	C	*
 resolution-8	0	tiny	500	0	1M	*	0	0	=	*
 resolution-9	0	tiny	500	0	1M	*	0	0	=	*
-mates	65	tiny	810	255	2M1I2M	=	812	0	GTTCA	!"#CD
-mates	2193	tiny	812	0	4M	=	810	0	GTCA	*
+template-template-template-template-template-template-template-template-template-template-template-template-template-template-template-template-template-template-mates	65	tiny	810	255	2M1I2M	=	812	0	GTTCA	!"#CD
+template-template-template-template-template-template-template-template-template-template-template-template-template-template-template-template-template-template-mates	2193	tiny	812	0	4M	=	810	0	GTCA	*
 unknown-mate	193	tiny	820	60	2M	*	0	0	*	*
 event-last	0	tiny	2000	0	1M2I	*	0	0	ATT	*
