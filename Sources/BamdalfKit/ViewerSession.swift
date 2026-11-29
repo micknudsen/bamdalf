@@ -38,6 +38,7 @@ public struct ViewerPresentation {
     public var intervalText = ""
     public var target: GenomicInterval?
     var inspectedColumn: InspectedColumn?
+    var coverage: CoverageTrack?
     public var previewOffsetInBases = 0.0
     fileprivate var validationError: IntervalValidationError?
     public var intervalError: String? {
@@ -290,7 +291,7 @@ public final class ViewerSession {
         guard width.isFinite, width >= 0, width != viewportWidth else { return nil }
         let previousWidth = viewportWidth
         viewportWidth = width
-        guard selectedReference != nil, let target = (dragOrigin ?? presentation).target else { return nil }
+        guard let target = (dragOrigin ?? presentation).target else { return nil }
         guard (target.referenceScale(in: previousWidth) == nil) != (target.referenceScale(in: width) == nil) else { return nil }
         _ = restoreDragOrigin()
         return loadTarget(target, preservingPanContinuity: true, prefetchAfterLoad: true)
@@ -345,9 +346,11 @@ public final class ViewerSession {
         var next = presentation
         next.target = preview
         next.previewOffsetInBases = remainder
-        let candidates = origin.isAlignmentSuppressed ? [] :
+        let candidates = origin.isAlignmentSuppressed && target.referenceScale(in: viewportWidth) == nil ? [] :
             regionalData.previewRecords(in: visibleBases, required: requiredInterval(for: visibleBases))
-        let selected = sampling.select(candidates)
+        next.coverage = coverage(for: preview, visible: visibleBases, records:
+            regionalData.missingCoverage(for: visibleBases).isEmpty ? candidates : nil)
+        let selected = sampling.select(origin.isAlignmentSuppressed ? [] : candidates)
         next.alignments = Self.pack(selected.records, retaining: presentation.alignments)
         next.isDownsampled = selected.isDownsampled
         next.rowCount = max(presentation.rowCount, (next.alignments.map(\.row).max() ?? -1) + 1)
@@ -493,7 +496,8 @@ public final class ViewerSession {
 
     private var committedRequired: GenomicInterval? {
         let committed = dragOrigin ?? presentation
-        guard let target = committed.target, bam?.references.contig(named: target.reference) != nil, !committed.isAlignmentSuppressed else { return nil }
+        guard let target = committed.target, bam?.references.contig(named: target.reference) != nil,
+              !committed.isAlignmentSuppressed || target.referenceScale(in: viewportWidth) != nil else { return nil }
         return requiredInterval(for: target)
     }
 
@@ -511,7 +515,8 @@ public final class ViewerSession {
     }
 
     private var previewRequired: GenomicInterval? {
-        guard let target = presentation.target, !presentation.isAlignmentSuppressed else { return nil }
+        guard let target = presentation.target,
+              !presentation.isAlignmentSuppressed || target.referenceScale(in: viewportWidth) != nil else { return nil }
         let length = presentation.references.contig(named: target.reference)!.length
         let visible = Self.fractionalVisibleInterval(for: target, offset: presentation.previewOffsetInBases, referenceLength: length)
         return requiredInterval(for: visible)
@@ -652,6 +657,13 @@ public final class ViewerSession {
         return nil
     }
 
+    private func coverage(for target: GenomicInterval, visible: GenomicInterval, records: @autoclosure () -> [Alignment]?) -> CoverageTrack? {
+        guard target.referenceScale(in: viewportWidth) != nil,
+              bam?.references.contig(named: target.reference) != nil else { return nil }
+        guard let records = records() else { return .loading }
+        return .ready(BaseDepths(in: visible, records: records))
+    }
+
     private func loadTarget(_ target: GenomicInterval, preservingPanContinuity: Bool, prefetchAfterLoad: Bool) -> Task<Void, Never>? {
         if prefetchAfterLoad { retirePrefetch() }
         regionalTask?.cancel()
@@ -671,7 +683,7 @@ public final class ViewerSession {
             regionalData.trimOptional(keeping: suppressed ? nil : required, recovery: lastSuccessfulCoverage,
                                       maximumBytes: prefetch.maximumBytes, chunkBases: prefetch.chunkBases)
         }
-        let queryBAM = hasAlignments && !suppressed ? bam : nil
+        let queryBAM = hasAlignments && (!suppressed || target.referenceScale(in: viewportWidth) != nil) ? bam : nil
         let available = queryBAM != nil ? regionalData.available(for: required) : (records: [], missing: [])
         let detail = target.referenceScale(in: viewportWidth) == nil ? nil : selectedReference
         if suppressed || !available.missing.isEmpty { retirePrefetch() }
@@ -681,6 +693,7 @@ public final class ViewerSession {
         next.referenceBases = nil
         next.isLoading = detail != nil || !available.missing.isEmpty
         next.isAlignmentSuppressed = suppressed
+        next.coverage = coverage(for: target, visible: target, records: available.missing.isEmpty ? available.records : nil)
         let selected = sampling.select(suppressed ? [] : RegionalData.visible(available.records, in: target))
         next.alignments = Self.pack(selected.records, retaining: continuous ? presentation.alignments : [])
         next.isDownsampled = selected.isDownsampled
@@ -723,7 +736,7 @@ public final class ViewerSession {
                     admit(loaded, for: missing)
                     guard regionalRequestID == requestID else { return }
                     records = RegionalData.eligible(records + loaded, for: required)
-                    if dragOrigin == nil && index + 1 < available.missing.count {
+                    if !suppressed && dragOrigin == nil && index + 1 < available.missing.count {
                         let selected = sampling.select(RegionalData.visible(records, in: target))
                         presentation.alignments = Self.pack(selected.records, retaining: presentation.alignments)
                         presentation.isDownsampled = selected.isDownsampled
@@ -768,7 +781,8 @@ public final class ViewerSession {
                 }
             }
             let target = presentation.target!
-            let selected = sampling.select(RegionalData.visible(records, in: target))
+            presentation.coverage = coverage(for: target, visible: target, records: records)
+            let selected = sampling.select(presentation.isAlignmentSuppressed ? [] : RegionalData.visible(records, in: target))
             presentation.alignments = Self.pack(selected.records, retaining: presentation.alignments)
             presentation.isDownsampled = selected.isDownsampled
             lastSuccessfulRecords = records
@@ -887,6 +901,8 @@ public final class ViewerSession {
         var restored = presentation
         restored.referenceBases = lastSuccessful?.referenceBases
         restored.target = lastSuccessful?.target
+        restored.coverage = restored.target.flatMap { coverage(for: $0, visible: $0,
+            records: lastSuccessfulCoverage == nil ? nil : lastSuccessfulRecords) }
         restored.alignments = lastSuccessful?.alignments ?? []
         restored.rowCount = lastSuccessful?.rowCount ?? 0
         restored.verticalOffset = 0
@@ -894,7 +910,7 @@ public final class ViewerSession {
         restored.isLoading = false
         restored.isDownsampled = lastSuccessful?.isDownsampled ?? false
         restored.isAlignmentSuppressed = lastSuccessful?.isAlignmentSuppressed ?? false
-        if let coverage = lastSuccessfulCoverage, !restored.isAlignmentSuppressed {
+        if let coverage = lastSuccessfulCoverage {
             // Restoration already holds a complete result, even if intervening
             // partial queries evicted its historical cache entries.
             regionalData.insert(lastSuccessfulRecords, for: coverage, keeping: coverage)

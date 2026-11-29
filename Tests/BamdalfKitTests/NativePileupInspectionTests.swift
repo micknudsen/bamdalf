@@ -10,6 +10,109 @@ struct NativePileupInspectionTests {
     }
 
     @Test(arguments: ["bai", "csi"])
+    func coverageShowsCompleteDepthAboveScrolledAlignments(index: String) async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try await InspectionWindow(files: files, index: index)
+        defer { viewer.window.close() }
+        await viewer.navigate("tiny:81-120")
+        #expect(viewer.session.presentation.alignments.count == 20)
+        let track = try viewer.coverageTrack()
+        #expect(track.accessibilityValue() as? String == "100×")
+        let original = track.frame
+        viewer.scroll.contentView.scroll(to: NSPoint(x: 0, y: 40))
+        #expect(track.frame == original)
+        #expect(track.frame.minY >= viewer.scroll.frame.maxY)
+        try viewer.clickCoverage(track, at: 100, y: 1)
+        try await viewer.expectPanel("tiny:100", "Base depth 100   A 90 (90%)   C 0 (0%)   G 0 (0%)   T 10 (10%)")
+    }
+
+    @Test
+    func coverageScaleFollowsTheVisiblePeak() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        // Three isolated columns with independently specified absolute depths.
+        var records: [Alignment] = []
+        for (position, count) in [(100 as Int64, 80), (101, 40), (120, 400)] {
+            for _ in 0..<count {
+                let id = UInt64(records.count)
+                records.append(Alignment(id: id, name: "scale-\(id)", readGroup: nil, cigar: "1M", isReverse: false,
+                    referenceStart: position, referenceEnd: position,
+                    segments: [AlignmentSegment(kind: .aligned, start: position, end: position + 1, sequence: "A")]))
+            }
+        }
+        let fixture = records
+        let session = ViewerSession(prefetch: .disabled, loadRegion: { _, interval in
+            fixture.filter { $0.overlapsQuery(interval) }
+        })
+        let viewer = try await InspectionWindow(files: files, session: session)
+        defer { viewer.window.close() }
+        for (interval, start, maximum, fraction) in [("tiny:90-110", 90, 80, 0.5), ("tiny:100-120", 100, 400, 0.1)] {
+            await viewer.navigate(interval)
+            let track = try viewer.coverageTrack()
+            #expect(track.accessibilityValue() as? String == "\(maximum)×")
+            let height = Int(track.bounds.height)
+            let image = try renderTrackBitmap(in: track, window: viewer.window, height: height)
+            let x = Int((Double(101 - start) + 0.5) * track.bounds.width / 21)
+            let emptyX = Int((Double(105 - start) + 0.5) * track.bounds.width / 21)
+            let barHeight = (0..<height).filter { image.colorAt(x: x, y: $0) != image.colorAt(x: emptyX, y: $0) }.count
+            #expect(barHeight == Int(Double(height) * fraction))
+        }
+    }
+
+    @Test
+    func coveredAndAbsentReferenceContigsHaveDistinctTracks() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try await InspectionWindow(files: files)
+        defer { viewer.window.close() }
+        let reference = try files.reference("extra.bref", fasta: inspectionReference("C") + "\n>extra\nACGT")
+        await viewer.session.openReference(reference)
+        await viewer.navigate("tiny:391-410")
+        let track = try viewer.coverageTrack()
+        let ruler = try #require(viewer.visibleViews(in: viewer.workspace).first { $0.accessibilityLabel() == "Genomic ruler" })
+        let referenceRow = try #require(viewer.visibleViews(in: viewer.workspace).first { $0.accessibilityLabel() == "Reference sequence" })
+        #expect(ruler.frame.minY == referenceRow.frame.maxY)
+        #expect(referenceRow.frame.minY == track.frame.maxY)
+        #expect(track.frame.minY >= viewer.scroll.frame.maxY)
+        #expect(track.frame.minX == ruler.frame.minX && track.bounds.width == viewer.stack.bounds.width)
+        let height = Int(track.bounds.height)
+        let before = try renderTrackBitmap(in: track, window: viewer.window, height: height)
+        let scale = track.bounds.width / 20
+        func x(_ base: Int) -> Int { Int((Double(base - 391) + 0.5) * scale) }
+        let backgroundX = x(395)
+        func barHeight(_ base: Int) -> Int {
+            (0..<height).filter { before.colorAt(x: x(base), y: $0) != before.colorAt(x: backgroundX, y: $0) }.count
+        }
+        // At 399 one record lacks sequence. At 402 both records span the base with deletions.
+        #expect(track.accessibilityValue() as? String == "8×")
+        #expect(barHeight(399) == height / 2)
+        #expect(barHeight(400) == height)
+        #expect(barHeight(402) == 0)
+        try viewer.clickCoverage(track, at: 399, y: CGFloat(height - 1))
+        try await viewer.expectPanel("tiny:399 · Reference C", "Base depth 4   A 4 (100%)   C 0 (0%)   G 0 (0%)   T 0 (0%)   Sequence unavailable 1")
+        try viewer.clickCoverage(track, at: 402, y: 1)
+        try await viewer.expectPanel("tiny:402 · Reference C", "Base depth 0   A 0   C 0   G 0   T 0   Deletions 2")
+        let marked = try renderTrackBitmap(in: track, window: viewer.window, height: height)
+        let pileup = try renderAlignmentBitmap(in: viewer.stack, window: viewer.window)
+        let marker = try viewer.rulerMarkerPixels()
+        #expect(marker.contains(x(402)))
+        let edge = Int(11 * scale)
+        #expect((0..<height).allSatisfy { marked.colorAt(x: edge, y: $0) != before.colorAt(x: edge, y: $0) })
+        #expect(marked.colorAt(x: edge, y: 1) == pileup.colorAt(x: edge, y: 1))
+
+        await viewer.navigate("tiny:600-610")
+        #expect(track.accessibilityValue() as? String == "0×")
+        let width = Int(track.bounds.width)
+        await viewer.navigate("tiny:1-\(width)")
+        #expect(!track.isHidden)
+        await viewer.navigate("tiny:1-\(width + 1)")
+        #expect(track.isHidden && track.frame.height == 0)
+        await viewer.navigate("extra:1-4")
+        #expect(track.isHidden && track.frame.height == 0)
+    }
+
+    @Test(arguments: ["bai", "csi"])
     func activeSourcesOwnTheCountsThroughoutInspection(index: String) async throws {
         let files = try FixtureFiles()
         defer { files.remove() }
@@ -541,6 +644,22 @@ private struct InspectionWindow {
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = try event(type, position: position, y: y, count: count, modifiers: modifiers)
             if type == .leftMouseDown { stack.mouseDown(with: event) } else { stack.mouseUp(with: event) }
+        }
+    }
+
+    func coverageTrack() throws -> NSView {
+        try #require(visibleViews(in: workspace).first { $0.accessibilityLabel() == "Coverage" })
+    }
+
+    func clickCoverage(_ track: NSView, at position: Int64, y: CGFloat) throws {
+        let target = try #require(session.presentation.target)
+        let x = (CGFloat(position - target.start) + 0.5) * track.bounds.width / CGFloat(target.end - target.start + 1)
+        let point = track.convert(NSPoint(x: x, y: y), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 1, clickCount: 1, pressure: 1))
+            if type == .leftMouseDown { track.mouseDown(with: event) } else { track.mouseUp(with: event) }
         }
     }
 

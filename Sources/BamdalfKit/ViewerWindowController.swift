@@ -15,6 +15,8 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
     private let intervalError = NSTextField(wrappingLabelWithString: "")
     private let referenceRow = GenomicReferenceView(frame: .zero)
     private let referenceRowHeight: NSLayoutConstraint
+    private let coverage = GenomicCoverageView(frame: .zero)
+    private let coverageHeight: NSLayoutConstraint
     private let ruler = GenomicRulerView(frame: .zero)
     private let loadingIndicator = NSProgressIndicator()
     private let samplingWarning = SamplingWarningButton()
@@ -43,6 +45,7 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         self.presentReferencePanel = presentReferencePanel
         self.session = session
         referenceRowHeight = referenceRow.heightAnchor.constraint(equalToConstant: 0)
+        coverageHeight = coverage.heightAnchor.constraint(equalToConstant: 0)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -177,6 +180,14 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
             referenceRow.topAnchor.constraint(equalTo: ruler.bottomAnchor),
             referenceRowHeight,
         ])
+        coverage.translatesAutoresizingMaskIntoConstraints = false
+        workspace.addSubview(coverage)
+        NSLayoutConstraint.activate([
+            coverage.leadingAnchor.constraint(equalTo: ruler.leadingAnchor),
+            coverage.trailingAnchor.constraint(equalTo: ruler.trailingAnchor),
+            coverage.topAnchor.constraint(equalTo: referenceRow.bottomAnchor),
+            coverageHeight,
+        ])
         alignmentScroll.hasHorizontalScroller = false
         alignmentScroll.autohidesScrollers = true
         alignmentScroll.scrollerStyle = .overlay
@@ -190,7 +201,7 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
             alignmentScroll.trailingAnchor.constraint(equalTo: workspace.trailingAnchor, constant: -16),
             ruler.leadingAnchor.constraint(equalTo: alignmentScroll.contentView.leadingAnchor),
             ruler.trailingAnchor.constraint(equalTo: alignmentScroll.contentView.trailingAnchor),
-            alignmentScroll.topAnchor.constraint(equalTo: referenceRow.bottomAnchor, constant: 4),
+            alignmentScroll.topAnchor.constraint(equalTo: coverage.bottomAnchor, constant: 4),
             closedBottom,
         ])
         workspace.addSubview(alignmentScroll, positioned: .below, relativeTo: message)
@@ -200,19 +211,21 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         panRightButton.target = self
         zoomOutButton.target = self
         zoomInButton.target = self
-        alignmentStack.canNavigate = { [weak self] in
-            guard let self else { return false }
-            return self.session.presentation.target != nil && !self.session.presentation.isOpening
-                && self.window?.attachedSheet == nil
-        }
         inspector.closeButton.target = self
         inspector.closeButton.action = #selector(closeInspection)
-        alignmentStack.inspect = { [weak session] in session?.inspect($0) }
-        alignmentStack.beginDrag = { [weak session] in session?.beginAlignmentDrag() }
-        alignmentStack.previewDrag = { [weak session] in session?.previewAlignmentDrag(horizontalFraction: $0) }
-        alignmentStack.endDrag = { [weak session] in session?.endAlignmentDrag() }
-        alignmentStack.zoomAt = { [weak session] direction, fraction in
-            session?.zoom(direction, atHorizontalFraction: fraction)
+        for track in [alignmentStack, coverage] as [GenomicTrackView] {
+            track.canNavigate = { [weak self] in
+                guard let self else { return false }
+                return self.session.presentation.target != nil && !self.session.presentation.isOpening
+                    && self.window?.attachedSheet == nil
+            }
+            track.inspect = { [weak session] in session?.inspect($0) }
+            track.beginDrag = { [weak session] in session?.beginAlignmentDrag() }
+            track.previewDrag = { [weak session] in session?.previewAlignmentDrag(horizontalFraction: $0) }
+            track.endDrag = { [weak session] in session?.endAlignmentDrag() }
+            track.zoomAt = { [weak session] direction, fraction in
+                session?.zoom(direction, atHorizontalFraction: fraction)
+            }
         }
         window.delegate = self
         intervalField.delegate = self
@@ -357,6 +370,7 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
     }
 
     @objc private func closeInspection() {
+        coverage.cancelPendingClick()
         alignmentStack.cancelPendingClick()
         session.closeInspection()
     }
@@ -403,6 +417,9 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         referenceRowHeight.constant = presentation.referenceURL == nil ? 0 : 18
         referenceRow.isHidden = presentation.referenceURL == nil || presentation.target == nil
         referenceRow.presentation = presentation
+        coverageHeight.constant = presentation.coverage == nil ? 0 : 40
+        coverage.isHidden = presentation.coverage == nil
+        coverage.presentation = presentation
         ruler.presentation = presentation
         ruler.isHidden = presentation.target == nil
         alignmentScroll.isHidden = presentation.target == nil
