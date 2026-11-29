@@ -176,6 +176,7 @@ public final class ViewerSession {
         inspection = selected
         let reference = selectedReference
         inspectionTask = Task {
+            var pointRead: [Alignment]?
             do {
                 if let reference, selected.reference == nil {
                     let bases = try await loadReferenceRegion(reference, position)
@@ -191,6 +192,7 @@ public final class ViewerSession {
                     let loaded = try await loadRegion(bam, query)
                     try Task.checkCancellation()
                     records = RegionalData.eligible(loaded, for: query)
+                    pointRead = records
                 }
                 selected.status = .ready(BaseCounts(records: records, position: position.start, reference: selected.reference))
             } catch {
@@ -198,6 +200,10 @@ public final class ViewerSession {
             }
             guard !Task.isCancelled, self.bam === bam, selectedReference === reference else { return }
             inspection = selected
+            if let pointRead {
+                admit(pointRead, for: query)
+                refreshLoadingCoverage()
+            }
         }
     }
 
@@ -818,7 +824,9 @@ public final class ViewerSession {
                 }
             }
             let target = presentation.target!
-            presentation.coverage = coverage(for: target, visible: target, records: records)
+            if case .loading? = presentation.coverage {
+                presentation.coverage = .ready(BaseDepths(in: target, records: records))
+            }
             let selected = sampling.select(presentation.isAlignmentSuppressed ? [] : RegionalData.visible(records, in: target))
             presentation.alignments = Self.pack(selected.records, retaining: presentation.alignments)
             presentation.isDownsampled = selected.isDownsampled

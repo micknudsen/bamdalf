@@ -98,6 +98,29 @@ struct NativePileupInspectionTests {
     }
 
     @Test
+    func pointReadCompletesCoverageForTheOnlyVisibleBase() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let gate = RegionGate()
+        let session = ViewerSession(prefetch: .disabled, loadRegion: { file, interval in
+            if interval.end == 350 { await gate.pause(350) }
+            return try await file.alignments(in: interval)
+        })
+        let viewer = try await InspectionWindow(files: files, session: session)
+        defer { viewer.window.close() }
+        session.editInterval("tiny:100-100")
+        let region = session.submitInterval()
+        await gate.waitFor(350)
+        let track = try viewer.coverageTrack()
+        #expect(track.accessibilityValue() as? String == "Loading coverage…")
+        try viewer.click(100, in: track)
+        try await viewer.expectPanel("tiny:100", "Base depth 100   A 90 (90%)   C 0 (0%)   G 0 (0%)   T 10 (10%)")
+        #expect(track.accessibilityValue() as? String == "100×")
+        await gate.release(350)
+        await region?.value
+    }
+
+    @Test
     func activeIntervalAndPositionWinWhenOlderCoverageReadsFinishLast() async throws {
         let files = try FixtureFiles()
         defer { files.remove() }
