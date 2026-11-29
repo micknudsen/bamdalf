@@ -40,6 +40,11 @@ public struct ViewerPresentation {
     var inspectedColumn: InspectedColumn?
     var coverage: CoverageTrack?
     public var previewOffsetInBases = 0.0
+    var visibleInterval: GenomicInterval? {
+        guard let target, previewOffsetInBases != 0,
+              let contig = references.contig(named: target.reference) else { return target }
+        return target.visibleBases(atOffset: previewOffsetInBases, referenceLength: contig.length)
+    }
     fileprivate var validationError: IntervalValidationError?
     public var intervalError: String? {
         get { validationError?.message }
@@ -374,7 +379,7 @@ public final class ViewerSession {
             : displacement >= Double(maximum) ? maximum : Int64(displacement)
         let preview = GenomicInterval(reference: target.reference, start: target.start + shift, end: target.end + shift)
         let remainder = exactShift - Double(shift)
-        let visibleBases = Self.fractionalVisibleInterval(for: preview, offset: remainder, referenceLength: reference.length)
+        let visibleBases = preview.visibleBases(atOffset: remainder, referenceLength: reference.length)
         var next = presentation
         next.target = preview
         next.previewOffsetInBases = remainder
@@ -563,18 +568,9 @@ public final class ViewerSession {
     }
 
     private var previewRequired: GenomicInterval? {
-        guard let target = presentation.target,
+        guard let target = presentation.target, let visible = presentation.visibleInterval,
               needsBAMRecords(for: target) else { return nil }
-        let length = presentation.references.contig(named: target.reference)!.length
-        let visible = Self.fractionalVisibleInterval(for: target, offset: presentation.previewOffsetInBases, referenceLength: length)
         return requiredInterval(for: visible, showingAlignments: !presentation.isAlignmentSuppressed)
-    }
-
-    private static func fractionalVisibleInterval(for target: GenomicInterval, offset: Double,
-                                                 referenceLength: Int64) -> GenomicInterval {
-        GenomicInterval(reference: target.reference,
-                        start: offset < 0 ? max(1, target.start - 1) : target.start,
-                        end: offset > 0 && target.end < referenceLength ? target.end + 1 : target.end)
     }
 
     private func trimOptional() {

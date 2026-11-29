@@ -5,7 +5,7 @@ final class PileupInspectorView: NSView {
     private let mode = NSTextField(labelWithString: "")
     private let heading = NSTextField(labelWithString: "")
     private let mate = NSTextField(labelWithString: "")
-    private let outside = NSTextField(labelWithString: "")
+    private let visibilityLabel = NSTextField(labelWithString: "")
     private let detail = NSTextField(wrappingLabelWithString: "")
     private let detailScroll = NSScrollView()
     let closeButton = NSButton(title: "Close", target: nil, action: nil)
@@ -16,9 +16,9 @@ final class PileupInspectorView: NSView {
         heading.lineBreakMode = .byTruncatingTail
         heading.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         mate.setContentCompressionResistancePriority(.required, for: .horizontal)
-        outside.textColor = .secondaryLabelColor
-        outside.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let header = NSStackView(views: [mode, heading, mate, outside])
+        visibilityLabel.textColor = .secondaryLabelColor
+        visibilityLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let header = NSStackView(views: [mode, heading, mate, visibilityLabel])
         header.spacing = 8
         detail.setContentCompressionResistancePriority(.required, for: .vertical)
         detail.translatesAutoresizingMaskIntoConstraints = false
@@ -56,8 +56,8 @@ final class PileupInspectorView: NSView {
     required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
 
     func showVisibilityNote(_ note: String?) {
-        if let note, outside.stringValue != note { outside.stringValue = note }
-        if outside.isHidden != (note == nil) { outside.isHidden = note == nil }
+        if let note, visibilityLabel.stringValue != note { visibilityLabel.stringValue = note }
+        if visibilityLabel.isHidden != (note == nil) { visibilityLabel.isHidden = note == nil }
     }
 
     func show(_ inspection: PileupInspection?) {
