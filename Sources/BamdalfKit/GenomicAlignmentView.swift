@@ -77,13 +77,15 @@ final class GenomicAlignmentView: GenomicTrackView {
                width: CGFloat(record.drawnEnd - record.drawnStart + 1) * scale, height: 12)
     }
 
+    private static let insertionCapHalfWidth: CGFloat = 2
+
     /// A stem and two caps clipped to the record's width, shared by painting and pointer hits.
     private func insertionMarker(at x: CGFloat, in body: NSRect) -> NSBezierPath {
         let clip = body.insetBy(dx: 0, dy: -1)
         let path = NSBezierPath()
         for rect in [NSRect(x: x - 0.75, y: body.minY, width: 1.5, height: body.height),
-                     NSRect(x: x - 2, y: body.minY - 0.75, width: 4, height: 1.5),
-                     NSRect(x: x - 2, y: body.maxY - 0.75, width: 4, height: 1.5)] {
+                     NSRect(x: x - Self.insertionCapHalfWidth, y: body.minY - 0.75, width: 2 * Self.insertionCapHalfWidth, height: 1.5),
+                     NSRect(x: x - Self.insertionCapHalfWidth, y: body.maxY - 0.75, width: 2 * Self.insertionCapHalfWidth, height: 1.5)] {
             let visible = rect.intersection(clip)
             if !visible.isEmpty { path.appendRect(visible) }
         }
@@ -96,14 +98,18 @@ final class GenomicAlignmentView: GenomicTrackView {
         let y = Self.bodyY(for: row).lowerBound
         let scale = bounds.width / CGFloat(target.end - target.start + 1)
         let position = target.start + Int64(point.x / scale)
+        func select(_ record: Alignment, segment: AlignmentSegment, column: Int64) -> () -> Void {
+            let hit = scale >= 1 ? AlignmentInspection.Hit(segment: segment, column: column) : nil
+            let selection = AlignmentInspection(record: record, contig: target.reference, hit: hit)
+            return { inspect(selection) }
+        }
         for record in presentation.alignments where record.row == row {
             for insertion in record.segments.reversed() where insertion.kind == .insertion {
                 let x = columnX(insertion.start, in: target, scale: scale)
-                guard abs(point.x - x) <= 2 else { continue }
+                guard abs(point.x - x) <= Self.insertionCapHalfWidth else { continue }
                 let body = recordRect(record, y: y, in: target, scale: scale)
                 if insertionMarker(at: x, in: body).contains(point) {
-                    let hit = scale >= 1 ? AlignmentInspection.Hit(segment: insertion, column: insertion.start) : nil
-                    return { inspect(AlignmentInspection(record: record, contig: target.reference, hit: hit)) }
+                    return select(record, segment: insertion, column: insertion.start)
                 }
             }
             guard let index = record.segments.firstIndex(where: { $0.start <= position && position < $0.end }) else { continue }
@@ -117,9 +123,7 @@ final class GenomicAlignmentView: GenomicTrackView {
                 guard abs(point.y - rect.midY) <= 1 else { continue }
             case .insertion: continue
             }
-            let hit = scale >= 1 ? AlignmentInspection.Hit(segment: segment, column: position) : nil
-            let selection = AlignmentInspection(record: record, contig: target.reference, hit: hit)
-            return { inspect(selection) }
+            return select(record, segment: segment, column: position)
         }
         return nil
     }

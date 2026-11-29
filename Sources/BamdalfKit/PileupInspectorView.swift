@@ -7,6 +7,7 @@ final class PileupInspectorView: NSView {
     private let mate = NSTextField(labelWithString: "")
     private let outside = NSTextField(labelWithString: "outside current view")
     private let detail = NSTextField(wrappingLabelWithString: "")
+    private let detailScroll = NSScrollView()
     let closeButton = NSButton(title: "Close", target: nil, action: nil)
 
     override init(frame: NSRect) {
@@ -19,20 +20,35 @@ final class PileupInspectorView: NSView {
         outside.setContentCompressionResistancePriority(.required, for: .horizontal)
         let header = NSStackView(views: [mode, heading, mate, outside])
         header.spacing = 8
-        for view in [header, detail, closeButton] {
+        detail.setContentCompressionResistancePriority(.required, for: .vertical)
+        detail.translatesAutoresizingMaskIntoConstraints = false
+        detailScroll.documentView = detail
+        detailScroll.hasVerticalScroller = true
+        detailScroll.autohidesScrollers = true
+        detailScroll.scrollerStyle = .overlay
+        detailScroll.drawsBackground = false
+        for view in [header, detailScroll, closeButton] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
+        // Fit short inspections to their contents. Longer sequences scroll within the panel.
+        let fittedHeight = detailScroll.heightAnchor.constraint(equalTo: detail.heightAnchor)
+        fittedHeight.priority = .defaultHigh
         NSLayoutConstraint.activate([
             header.leadingAnchor.constraint(equalTo: leadingAnchor),
             header.trailingAnchor.constraint(lessThanOrEqualTo: closeButton.leadingAnchor, constant: -8),
             header.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
             closeButton.trailingAnchor.constraint(equalTo: trailingAnchor),
             closeButton.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            detail.leadingAnchor.constraint(equalTo: leadingAnchor),
-            detail.trailingAnchor.constraint(equalTo: trailingAnchor),
-            detail.topAnchor.constraint(equalTo: closeButton.bottomAnchor, constant: 2),
-            detail.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            detailScroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            detailScroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            detailScroll.topAnchor.constraint(equalTo: closeButton.bottomAnchor, constant: 2),
+            detailScroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            detailScroll.heightAnchor.constraint(lessThanOrEqualToConstant: 96),
+            detail.leadingAnchor.constraint(equalTo: detailScroll.contentView.leadingAnchor),
+            detail.topAnchor.constraint(equalTo: detailScroll.contentView.topAnchor),
+            detail.widthAnchor.constraint(equalTo: detailScroll.contentView.widthAnchor),
+            fittedHeight,
         ])
     }
 

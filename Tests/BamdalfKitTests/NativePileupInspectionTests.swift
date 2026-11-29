@@ -10,6 +10,29 @@ struct NativePileupInspectionTests {
     }
 
     @Test
+    func longInsertionSequenceCanBeScrolledToItsLastBaseWithTheAlignmentStillVisible() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try InspectionWindow(session: await files.openedSession(fixture: "inspection-events"))
+        defer { viewer.window.close() }
+        await viewer.navigate("tiny:291-328")
+        try viewer.click(302, in: viewer.stack, xOffset: -8)
+        let sequence = String(repeating: "A", count: 2_047) + "G"
+        let detail = "Primary · tiny:301–302 · Forward (+) · CIGAR 1M2048I1M · MAPQ 60\n2048 bp insertion after tiny:301 · Inserted sequence " + sequence
+        try await viewer.expectPanel("long-insert", detail)
+        viewer.workspace.layoutSubtreeIfNeeded()
+        let label = try #require(viewer.visibleViews(in: viewer.workspace).compactMap { $0 as? NSTextField }.first { $0.stringValue == detail })
+        let scroll = try #require(label.enclosingScrollView)
+        #expect(viewer.scroll.contentSize.height >= 18)
+        #expect(label.bounds.height > scroll.contentSize.height)
+        let endY = label.isFlipped ? label.bounds.maxY - 1 : label.bounds.minY
+        let finalLine = NSRect(x: 1, y: endY, width: 1, height: 1)
+        #expect(!label.visibleRect.intersects(finalLine))
+        label.scrollToVisible(finalLine)
+        #expect(label.visibleRect.intersects(finalLine))
+    }
+
+    @Test
     func leadingAndMissingSequenceInsertionsKeepTheirBoundaryAndLength() async throws {
         let files = try FixtureFiles()
         defer { files.remove() }
