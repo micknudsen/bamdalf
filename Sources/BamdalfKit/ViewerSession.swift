@@ -157,11 +157,11 @@ public final class ViewerSession {
         inspectionTask?.cancel()
         inspectionTask = nil
         var selected = selection
-        guard let base = selected.base, let bundle = selectedReference else {
+        guard let position = selected.alignedPosition, let bundle = selectedReference else {
             inspection = .alignment(selected)
             return
         }
-        let point = GenomicInterval(reference: selected.contig, start: base.position, end: base.position)
+        let point = GenomicInterval(reference: selected.contig, start: position, end: position)
         selected.reference = visibleReferenceBase(at: point)
         inspection = .alignment(selected)
         guard selected.reference == nil else { return }

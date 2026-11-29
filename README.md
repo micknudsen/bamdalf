@@ -32,6 +32,11 @@ mapping quality. At one screen point per base or closer, clicking an aligned
 base also shows its position, stored read base, and base quality when
 available. An open reference adds its base beside the read base. The outline
 identifies the selected record and the marker follows the clicked base.
+Click an insertion marker to inspect its boundary, length, and available
+sequence in pileup orientation. Click a deletion or reference skip connector
+to see its full interval and the clicked coordinate. Click a soft-clipped
+base to see its distance from the alignment boundary, letter, and available
+base quality.
 Click coverage to return to depth, or use **Close** to clear the selection.
 
 While the track shows **Loading coverage…**, click a column to inspect its

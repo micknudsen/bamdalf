@@ -8,6 +8,7 @@ public struct AlignmentSegment: Equatable, Sendable {
     public let end: Int64
     public let sequence: String?
     var qualities: Data? = nil
+    var insertionLength: Int = 0
 }
 
 public struct Alignment: Equatable, Sendable, Identifiable {
