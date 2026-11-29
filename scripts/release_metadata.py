@@ -8,9 +8,14 @@ import re
 import sys
 
 
-def release_metadata(tag, info):
+def parse_release_tag(tag):
     if not re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", tag):
         raise ValueError("Use a tag of the form vMAJOR.MINOR.PATCH, for example v1.2.3")
+    return tuple(map(int, tag[1:].split(".")))
+
+
+def release_metadata(tag, info):
+    parse_release_tag(tag)
     version = info["CFBundleShortVersionString"]
     if tag != f"v{version}":
         raise ValueError(f"Tag {tag} does not match Info.plist version {version}")
