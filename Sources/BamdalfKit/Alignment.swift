@@ -51,10 +51,13 @@ public struct Alignment: Equatable, Sendable, Identifiable {
     /// overhead (256 bytes per record and 32 per segment). Shared copy-on-write
     /// payloads are deliberately counted again by each cache entry retaining them.
     var estimatedStorageBytes: Int {
-        2 * MemoryLayout<Self>.stride + 256
-            + 2 * (name.utf8.count + (readGroup?.utf8.count ?? 0) + cigar.utf8.count)
-            + 2 * segments.count * MemoryLayout<AlignmentSegment>.stride
-            + segments.reduce(0) { $0 + 32 + 2 * (($1.sequence?.utf8.count ?? 0) + ($1.qualities?.count ?? 0)) }
+        let stringBytes = name.utf8.count + (readGroup?.utf8.count ?? 0) + cigar.utf8.count
+        var payload = MemoryLayout<Self>.stride + stringBytes + segments.count * MemoryLayout<AlignmentSegment>.stride
+        for segment in segments {
+            payload += segment.sequence?.utf8.count ?? 0
+            payload += segment.qualities?.count ?? 0
+        }
+        return 2 * payload + 256 + 32 * segments.count
     }
 }
 
