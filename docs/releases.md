@@ -4,8 +4,8 @@ Releases support Apple Silicon Macs running macOS 15 or newer. They use the
 existing ad hoc signing setup, with no Apple Developer Program credentials
 required in CI. Signature details remain available in the build provenance.
 
-The reusable process is: prepare a version through a PR, push its version tag,
-then review and publish the automatically prepared GitHub draft. A tag push
+Prepare a version through a PR, run CI on the merged release commit, push its
+version tag, then review and publish the automatically prepared GitHub draft. A tag push
 triggers CI verification, release tests, ZIP packaging, asset upload, and draft
 creation. The workflow never publishes a release or creates a tag.
 
@@ -25,8 +25,8 @@ process in two phases:
    for your explicit agreement before changing versions, creating a PR, or
    creating/pushing a release tag.
 2. Once you approve the notes, the assistant prepares any needed version/build
-   update through a PR, waits for the required checks, squash-merges, pushes the
-   tag, and monitors the release workflow. After verifying the draft assets, it
+   update through a PR, waits for the required checks, squash-merges, and runs
+   CI on the release commit before tagging it. After verifying the draft assets, it
    applies the agreed notes and **publishes a normal GitHub release**. Your notes
    approval authorizes these remaining steps; a separate publish confirmation
    is unnecessary.
@@ -109,44 +109,55 @@ Use the clean Actions build for distribution.
 These are future release steps, not setup commands. Perform them only when
 ready to create the release tag.
 
-1. Confirm a clean checkout, fetch remote master/tags, and select the exact
-   merged revision to release. Do not move or reuse an existing release tag.
-2. Create and push an annotated tag for that revision. For example:
+1. Confirm a clean checkout and record the agreed release commit. For a
+   freshly merged version PR, compare its squash-merge SHA with the value below.
 
    ```sh
    git fetch origin master --tags
-   git log -1 origin/master
-   python3 scripts/check_release_version.py v1.2.3 &&
-     git tag -a v1.2.3 origin/master -m "bamdalf v1.2.3" &&
+   source_sha=$(git rev-parse origin/master)
+   echo "$source_sha"
+   ```
+
+2. Dispatch CI while `master` points at that commit. Follow the returned run
+   URL and wait for success. On resume, reuse an existing successful dispatch
+   for the recorded SHA. If `master` advances before dispatch, review the new
+   candidate before proceeding. An already qualified commit stays eligible
+   after `master` advances.
+
+   ```sh
+   gh workflow run ci.yml --ref master
+   ```
+
+3. Verify the latest `ci.yml` dispatch on `master` for the recorded SHA, then
+   create and push an annotated tag at that same SHA.
+
+   ```sh
+   bash scripts/check-release-ci.sh "$source_sha" &&
+     python3 scripts/check_release_version.py v1.2.3 &&
+     git tag -a v1.2.3 "$source_sha" -m "bamdalf v1.2.3" &&
      git push origin refs/tags/v1.2.3
    ```
 
-3. The tag push automatically starts **Prepare release**. There is no
-   separate Actions dispatch. It repeats the next-version check, validates the
-   tag/version match, requires the commit to belong to `master`, and waits for
-   successful **master push CI on
-   that exact commit**. A green PR run alone is insufficient. It allows up to
-   one minute for the push CI run to appear; a missing or failed run stops release
-   preparation. An older merged commit is valid even if master has advanced.
-4. After CI succeeds, the workflow runs native release tests, packages and
+4. The tag push automatically starts **Prepare release**. It repeats the
+   next-version check, validates the tag/version match, requires the commit
+   to belong to `master`, and repeats the CI verification for the tagged SHA.
+5. The workflow runs native release tests, packages and
    verifies the ZIP, uploads an Actions artifact, then creates a **draft
    release** with the app ZIP and `SHA256SUMS`. The ZIP includes `BUILD-INFO.txt`
    and `release-metadata.json` beside the app. Only the draft job has repository
    write permission.
-5. When the workflow succeeds, open **Releases** on GitHub and edit the draft.
+6. When the workflow succeeds, open **Releases** on GitHub and edit the draft.
    Replace the editing reminder with a useful feature summary and limitations;
    review the generated changelog. The draft includes the source commit and a
    link to the workflow run. Keep the Apple Silicon/macOS requirements prominent.
-6. Download and smoke-test the actual draft assets, then repeat the
+7. Download and smoke-test the actual draft assets, then repeat the
    next-version check before publishing in case another release has shipped.
    Leave **Set as a prerelease** disabled for a normal release. Publishing is a
    separate human action; this workflow has no automatic publication step.
 
 If a run fails, fix the cause and use GitHub's **Re-run failed jobs** on the
-original tag run. No tag movement or separate manual dispatch is needed. A
-failed or canceled master CI run must be rerun successfully first. The prepare
-job has a 35-minute limit including the wait for CI; it can be rerun if CI takes
-longer.
+original tag run. If the release CI verification failed, first ensure the
+dispatch for the tagged commit has completed successfully.
 
 The workflow refuses an existing release instead of replacing its assets. If
 draft creation partially fails, inspect the draft and run before retrying; a
@@ -193,6 +204,6 @@ pass Gatekeeper. A fresh download test is a release check, separate from CI.
 ## Implementation references
 
 - [GitHub tag push workflow triggers](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push)
-- [GitHub CLI waiting for CI](https://cli.github.com/manual/gh_run_watch)
+- [GitHub CLI workflow dispatch](https://cli.github.com/manual/gh_workflow_run)
 - [GitHub CLI release creation, draft, and tag verification](https://cli.github.com/manual/gh_release_create)
 - [Apple notarization workflow for a future signed distribution](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)

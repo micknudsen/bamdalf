@@ -76,7 +76,10 @@ when it establishes actual agreement; a saved draft alone does not.
    succeed on the current, up-to-date PR head. Squash-merge using that exact
    head SHA and record the resulting master commit. A metadata-free release
    uses the agreed existing master commit.
-4. Wait for successful master push CI on that exact release commit. Repeat the
+4. Follow the release guide to dispatch CI on master for the recorded commit,
+   or reuse its successful dispatch when resuming. Verify the CI run's head SHA
+   matches the recorded commit, wait for success, and run
+   `bash scripts/check-release-ci.sh "$source_sha"` before tagging. Repeat the
    release version check against GitHub immediately before pushing. Create an
    annotated tag for the requested version at the recorded commit and push
    only that tag. Use an authenticated user Git push so the tag workflow runs.
