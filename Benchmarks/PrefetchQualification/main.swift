@@ -37,6 +37,11 @@ struct PrefetchQualification {
         }
     }
 
+    struct ExpectedCoverage: Decodable {
+        let maximum: Int
+        let peak_offset: Int
+    }
+
     struct Step: Decodable {
         let id: String
         let action: String
@@ -51,6 +56,7 @@ struct PrefetchQualification {
         let expected_records: Int?
         let expected_queried_records: Int?
         let expected_continuity: Bool?
+        let expected_coverage: ExpectedCoverage?
         let expected_scroll_change: Bool?
         let expected_selection_of: String?
         let capture: Bool?
@@ -459,6 +465,75 @@ struct PrefetchQualification {
         }
     }
 
+    /// Observes both milestones on one configured toolbar pan, including the
+    /// frame where movement and completed coverage are already visible together.
+    @MainActor
+    struct CoveragePan {
+        let track: NSView
+        let surface: Surface
+        let priorTicks: [String]
+        let expectedLabel: String
+        let peakX: Int
+
+        init(workspace: Workspace, expected: ExpectedCoverage) throws {
+            guard let interval = workspace.session.presentation.target,
+                  let track = workspace.content.subviews.first(where: { $0.accessibilityLabel() == "Coverage" }),
+                  !track.isHidden, track.bounds.height > 0,
+                  let label = track.accessibilityValue() as? String, label.hasSuffix("×") else {
+                throw Failure("Pan must begin with visible, completed coverage")
+            }
+            self.track = track
+            surface = try Surface(size: track.bounds.size, scale: workspace.window.backingScaleFactor)
+            priorTicks = Self.ticks(in: workspace.ruler)
+            expectedLabel = "\(expected.maximum)×"
+            let width = Double(interval.end - interval.start + 1)
+            guard expected.maximum > 0, (0..<Int(width)).contains(expected.peak_offset) else {
+                throw Failure("Invalid expected peak for coverage-visible pan")
+            }
+            peakX = Int((Double(expected.peak_offset) + 0.5) * track.bounds.width * surface.scale / width)
+        }
+
+        private static func ticks(in ruler: NSView) -> [String] {
+            ruler.subviews.compactMap { ($0 as? NSTextField)?.stringValue }
+        }
+
+        // Outside both timers, check that the measured bitmap includes legend
+        // ink and a full-height bar at an independently decoded peak position.
+        func verifyDrawing() throws {
+            let bitmap = surface.bitmap
+            let scale = surface.scale
+            let background = bitmap.colorAt(x: bitmap.pixelsWide - 1, y: 0)
+            let hasLegend = (0..<Int(14 * scale)).contains { y in
+                (0..<Int(60 * scale)).contains { x in bitmap.colorAt(x: x, y: y) != background }
+            }
+            guard let background, hasLegend,
+                  bitmap.colorAt(x: peakX, y: Int(15 * scale)) != background,
+                  bitmap.colorAt(x: peakX, y: bitmap.pixelsHigh - 2) != background else {
+                throw Failure("Completed native frame lacks its scale legend or expected peak bar")
+            }
+        }
+
+        func observe(_ workspace: Workspace, since start: Double) async throws -> (movement: Double, coverage: Double) {
+            func drawFrame() -> Double {
+                workspace.draw()
+                surface.draw(track, window: workspace.window, rect: track.bounds)
+                return (wallSeconds() - start) * 1000
+            }
+            let movement = drawFrame()
+            let ticks = Self.ticks(in: workspace.ruler)
+            guard !ticks.isEmpty, ticks != priorTicks else { throw Failure("Pan did not draw a changed genomic ruler") }
+            if track.accessibilityValue() as? String == expectedLabel { return (movement, movement) }
+            while track.accessibilityValue() as? String == "Loading coverage…" {
+                guard wallSeconds() - start < 30 else { throw Failure("Timed out waiting for coverage") }
+                try await Task.sleep(for: .milliseconds(1))
+            }
+            guard track.accessibilityValue() as? String == expectedLabel else {
+                throw Failure("Unexpected coverage scale after pan; expected \(expectedLabel)")
+            }
+            return (movement, drawFrame())
+        }
+    }
+
     @MainActor
     final class Surface {
         let bitmap: NSBitmapImageRep
@@ -702,8 +777,10 @@ struct PrefetchQualification {
         let before = workspace.session.presentation
         let queryBefore = await workspace.queries.snapshot()
         if step.action == "required_failure" { await workspace.queries.armRequiredFailure() }
+        let coveragePan = try step.expected_coverage.map { try CoveragePan(workspace: workspace, expected: $0) }
         let start = wallSeconds()
         try workspace.action(step)
+        let pan = try await coveragePan?.observe(workspace, since: start)
         // No synthetic submission obtains a task or forces a preview to commit.
         // Optional completion is awaited only by an explicit unmeasured setup step.
         if step.action == "settle_optional" { try await workspace.settle() }
@@ -711,6 +788,7 @@ struct PrefetchQualification {
         let readyMilliseconds = (wallSeconds() - start) * 1000
         workspace.draw()
         let milliseconds = (wallSeconds() - start) * 1000
+        try coveragePan?.verifyDrawing()
         let after = workspace.session.presentation
         if let target = after.target, after.referenceURL != nil,
            ["type", "pan_left", "pan_right", "zoom_in", "zoom_out", "double_click", "option_click", "mouse_up"].contains(step.action) {
@@ -814,6 +892,11 @@ struct PrefetchQualification {
             "physical_footprint_bytes": usage.physical_footprint_bytes,
             "process_peak_resident_bytes": usage.process_peak_resident_bytes
         ]
+        if let pan {
+            row["first_movement_ms"] = pan.movement
+            row["complete_coverage_ms"] = pan.coverage
+            row["coverage_scale"] = coveragePan?.expectedLabel
+        }
         var target = step.target_ms
         if queryCount == 0, let queryFreeTarget = step.query_free_target_ms { target = min(target ?? queryFreeTarget, queryFreeTarget) }
         if let target { row["target_ms"] = target; row["met_target"] = milliseconds <= target }
