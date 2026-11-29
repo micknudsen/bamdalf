@@ -1,6 +1,6 @@
 # Future functionality
 
-Updated 2026-11-23. The items below remain open for future development.
+Updated 2026-11-29. The items below describe planned and deferred development.
 Their order does not imply priority or approval for implementation. Decision
 identifiers refer to the [first milestone design](design.md).
 
@@ -14,15 +14,18 @@ The superseded cursor, selection, and focus rules and the withdrawn drag-cancell
 ## Confirmed product design
 
 The [coverage and base counts design](coverage-and-base-counts-design.md)
-defines the single-position inspector. Its first slice shows base depth and
-base counts. Separate event counts, the selected-column marker, and updates
-across source changes remain in the [inspector milestone](https://github.com/micknudsen/bamdalf/issues/82).
+describes the single-position inspector delivered in v0.3.0, including event
+counts, the selected-column marker, and updates across source changes.
+
+The [coverage track and alignment inspection design](coverage-track-and-alignment-inspection-design.md)
+defines the next milestone. At base-level zoom the coverage track provides
+access to exact depth. Clicking a displayed alignment inspects that record.
 
 ## Deferred features
 
 ### Data and sequencing workflows
 
-- An interval-wide coverage track, individual read inspection, and additional tracks remain deferred (Q1).
+- Coverage overviews at wider zoom levels and additional tracks remain deferred.
 - Reference-associated annotations, potentially imported from GTF, are a future
   extension of the reference bundle; loading/rendering them is outside the
   reference milestone.
