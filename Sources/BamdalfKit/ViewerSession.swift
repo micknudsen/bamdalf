@@ -163,6 +163,7 @@ public final class ViewerSession {
         inspectionTask?.cancel()
         inspectionTask = nil
         var selected = selection
+        selected.reference = nil
         guard let position = selected.alignedPosition, let bundle = selectedReference else {
             inspection = .alignment(selected)
             return
@@ -186,20 +187,9 @@ public final class ViewerSession {
     }
 
     func inspect(_ position: GenomicInterval) {
-        inspect(position, referenceBase: visibleReferenceBase(at: position))
-    }
-
-    private func inspectionQuery(at position: GenomicInterval) -> GenomicInterval? {
-        guard let contig = bam?.references.contig(named: position.reference) else { return nil }
-        // A leading insertion on an alignment starting at the next base supports this boundary.
-        return GenomicInterval(reference: position.reference, start: position.start,
-                               end: position.start < contig.length ? position.start + 1 : position.start)
-    }
-
-    private func inspect(_ position: GenomicInterval, referenceBase: UInt8?) {
         guard let bam, let query = inspectionQuery(at: position) else { return }
         inspectionTask?.cancel()
-        var selected = DepthInspection(position: position, reference: referenceBase)
+        var selected = DepthInspection(position: position, reference: visibleReferenceBase(at: position))
         inspection = .depth(selected)
         let reference = selectedReference
         inspectionTask = Task {
@@ -234,6 +224,13 @@ public final class ViewerSession {
         }
     }
 
+    private func inspectionQuery(at position: GenomicInterval) -> GenomicInterval? {
+        guard let contig = bam?.references.contig(named: position.reference) else { return nil }
+        // A leading insertion on an alignment starting at the next base supports this boundary.
+        return GenomicInterval(reference: position.reference, start: position.start,
+                               end: position.start < contig.length ? position.start + 1 : position.start)
+    }
+
     public func openReference(_ url: URL?) async {
         guard let url else { return }
         let request = UUID()
@@ -248,7 +245,7 @@ public final class ViewerSession {
             if let bam { try bundle.validateCompatibility(with: bam) }
             try Task.checkCancellation()
             try referenceAccess.select(bundle) { selectedReference = bundle }
-            await showSources(keepingInterval: true, keepingRows: bam != nil)?.value
+            await refreshReference()?.value
         } catch {
             guard openingID == request, !Task.isCancelled else { return }
             presentation.openError = FileOpenError(fileURL: url, message: error.localizedDescription)
@@ -259,14 +256,21 @@ public final class ViewerSession {
         guard selectedReference != nil else { return }
         openingID = UUID()
         try? referenceAccess.select(nil) { selectedReference = nil }
-        _ = showSources(keepingInterval: bam != nil, keepingRows: bam != nil)
+        _ = refreshReference()
+    }
+
+    private func refreshReference() -> Task<Void, Never>? {
+        let load = showSources(keepingInterval: true, keepingRows: bam != nil)
+        // Refresh the selected coordinate after discarding the previous reference's visible bases.
+        switch inspection {
+        case .alignment(let selected): inspect(selected)
+        case .depth(let selected): inspect(selected.position)
+        case nil: break
+        }
+        return load
     }
 
     private func showSources(keepingInterval: Bool, keepingRows: Bool) -> Task<Void, Never>? {
-        if let position = inspection?.depthPosition {
-            // The visible reference bases still belong to the previous source.
-            inspect(position, referenceBase: nil)
-        }
         let prior = dragOrigin ?? presentation
         stopPreviewRead()
         failedPreviews.removeAll()

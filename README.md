@@ -53,11 +53,14 @@ coordinate. The panel fills in the counts as soon as that position is ready.
 The bars and scale appear together once the whole visible interval has been
 measured. A maximum of **0×** means every visible position has zero base depth.
 
-Opening, replacing, or closing a reference updates the selected position in
-place, even offscreen. An unambiguous reference base resolves stored `=`
-observations into A, C, G, or T while preserving base depth. Opening a
-different BAM clears the selection. Canceling or failing to open it keeps
-the original counts.
+Opening, replacing, or closing a reference updates the selected depth or
+alignment in place, even offscreen. For a read base stored as `=`, the
+alignment panel shows **Read = (matches reference)**. With an unambiguous
+reference base it shows, for example, **Read C (stored as =) · Reference C**.
+An ambiguous reference keeps the stored symbol beside the reference base.
+The depth panel counts resolved observations toward A, C, G, or T while
+preserving base depth. Opening a different BAM clears the selection.
+Canceling or failing to open it keeps the original inspection.
 
 Use **File → Open Reference…** to browse a `.bref` reference bundle on its own
 or alongside a compatible BAM. Zoom in to see reference bases below the ruler

@@ -10,6 +10,120 @@ struct NativePileupInspectionTests {
     }
 
     @Test
+    func offscreenStoredEqualsTracksTheSelectedReference() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let session = try await files.openedSession(fixture: "inspection")
+        let canonical = try files.reference("canonical.bref", fasta: inspectionReference("C"))
+        let ambiguous = try files.reference("ambiguous.bref", fasta: inspectionReference("N"))
+        var chosen = canonical
+        let viewer = try InspectionWindow(session: session) { _, _, complete in complete(chosen) }
+        defer { viewer.window.close() }
+        try await viewer.enterInterval("tiny:291-328")
+        let row = try #require(session.presentation.alignments.first { $0.name == "equals" }?.row)
+        try viewer.click(302, in: viewer.stack, y: CGFloat(row * 18 + 9))
+        let summary = "Primary · tiny:300–302 · Forward (+) · CIGAR 3M · MAPQ 0\ntiny:302 · "
+        let unresolved = summary + "Read = (matches reference)"
+        let quality = " · Base quality unavailable"
+        try await viewer.expectPanel("equals", unresolved + quality)
+
+        try await viewer.enterInterval("other_reference:191-228")
+        viewer.controller.openReference(nil)
+        try await viewer.expectPanel("equals", summary + "Read C (stored as =) · Reference C" + quality)
+        #expect(viewer.hasLabel("outside current view"))
+        try await viewer.waitForFileAction()
+        chosen = ambiguous
+        viewer.controller.openReference(nil)
+        try await viewer.expectPanel("equals", unresolved + " · Reference N" + quality)
+        #expect(viewer.hasLabel("outside current view"))
+        try await viewer.waitForFileAction()
+        viewer.controller.closeReference(nil)
+        try await viewer.expectPanel("equals", unresolved + quality)
+        #expect(viewer.hasLabel("outside current view"))
+    }
+
+    @Test
+    func delayedReferenceBasesBelongToTheCurrentRecordAndSources() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let gate = RegionGate()
+        let session = ViewerSession(prefetch: .disabled, loadReferenceRegion: { bundle, interval in
+            let bases = try await bundle.read(interval)
+            if interval.start == interval.end { _ = await gate.pauseIfArmed(interval.start) }
+            return bases
+        })
+        try await files.openedSession(session: session)
+        let viewer = try InspectionWindow(session: session)
+        defer { viewer.window.close() }
+        let canonical = try files.reference("canonical.bref", fasta: inspectionReference("C"))
+        let ambiguous = try files.reference("ambiguous.bref", fasta: inspectionReference("N"))
+        try await viewer.enterInterval("tiny:91-128")
+        try viewer.click(102, in: viewer.stack)
+        let summary = "Primary · tiny:101–110 · Forward (+) · CIGAR 10M · MAPQ 60\n"
+        try await viewer.expectPanel("pair1", summary + "tiny:102 · Read C · Base quality 40")
+
+        func holdBase(_ position: Int64, opening reference: URL) async throws -> Task<Void, Never> {
+            await gate.arm(position)
+            await session.openReference(reference)
+            let read = try #require(session.inspectionTask)
+            await gate.waitFor(position)
+            return read
+        }
+        let oldReference = try await holdBase(102, opening: canonical)
+        await session.openReference(ambiguous)
+        await gate.release(102)
+        await oldReference.value
+        try await viewer.expectPanel("pair1", summary + "tiny:102 · Read C · Reference N · Base quality 40")
+
+        let oldBase = try await holdBase(102, opening: canonical)
+        try viewer.click(103, in: viewer.stack)
+        let current = summary + "tiny:103 · Read G · Reference C · Base quality 40"
+        try await viewer.expectPanel("pair1", current)
+        await gate.release(102)
+        await oldBase.value
+        try await viewer.expectPanel("pair1", current)
+
+        let oldBAM = try await holdBase(103, opening: ambiguous)
+        let replacement = files.directory.appendingPathComponent("replacement.bam")
+        for ext in ["bam", "bam.bai"] {
+            try FileManager.default.copyItem(at: files.sources.appendingPathComponent("opening." + ext),
+                                             to: files.directory.appendingPathComponent("replacement." + ext))
+        }
+        await viewer.controller.openBAM(at: replacement)
+        await gate.release(103)
+        await oldBAM.value
+        #expect(viewer.window.title == "replacement.bam — bamdalf")
+        #expect(!viewer.hasLabel("Alignment"))
+        try viewer.click(103, in: viewer.stack)
+        try await viewer.expectPanel("pair1", summary + "tiny:103 · Read G · Reference N · Base quality 40")
+    }
+
+    @Test
+    func canceledAndFailedBAMOpensKeepTheInspectedAlignment() async throws {
+        if try await runInFilePanelHost("canceledAndFailedBAMOpensKeepTheInspectedAlignment") { return }
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try InspectionWindow(session: await files.openedSession())
+        defer { viewer.window.close() }
+        try await viewer.enterInterval("tiny:91-128")
+        try viewer.click(102, in: viewer.stack)
+        let detail = "Primary · tiny:101–110 · Forward (+) · CIGAR 10M · MAPQ 60\ntiny:102 · Read C · Base quality 40"
+        try await viewer.expectPanel("pair1", detail)
+        viewer.controller.openBAM(nil)
+        let chooser = try #require(viewer.window.attachedSheet as? NSOpenPanel)
+        chooser.cancel(nil)
+        try await viewer.waitForFileAction()
+        try await viewer.expectPanel("pair1", detail)
+        await viewer.controller.openBAM(at: files.directory.appendingPathComponent("missing.bam"))
+        let error = try #require(viewer.window.attachedSheet)
+        let content = try #require(error.contentView)
+        #expect(viewer.visibleViews(in: content).contains { ($0 as? NSTextField)?.stringValue == "Could not open missing.bam" })
+        viewer.window.endSheet(error, returnCode: .alertFirstButtonReturn)
+        #expect(viewer.window.title == "opening.bam — bamdalf")
+        try await viewer.expectPanel("pair1", detail)
+    }
+
+    @Test
     func inspectedBaseFollowsItsRecordAcrossPansZoomAndContigChanges() async throws {
         let files = try FixtureFiles()
         defer { files.remove() }
@@ -1205,10 +1319,14 @@ private struct InspectionWindow {
         try self.init(session: opened)
     }
 
-    init(session: ViewerSession) throws {
+    init(session: ViewerSession, presentReferencePanel: ViewerWindowController.PresentReferencePanel? = nil) throws {
         _ = NSApplication.shared
         self.session = session
-        controller = ViewerWindowController(session: session)
+        if let presentReferencePanel {
+            controller = ViewerWindowController(session: session, presentReferencePanel: presentReferencePanel)
+        } else {
+            controller = ViewerWindowController(session: session)
+        }
         controller.showWindow(nil)
         window = try #require(controller.window)
         window.setContentSize(NSSize(width: 640, height: 400))
@@ -1222,6 +1340,14 @@ private struct InspectionWindow {
     func navigate(_ interval: String) async {
         session.editInterval(interval)
         await session.submitInterval()?.value
+    }
+
+    func waitForFileAction() async throws {
+        let deadline = ContinuousClock.now + .seconds(4)
+        while (session.presentation.isOpening || window.attachedSheet != nil) && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(!session.presentation.isOpening && window.attachedSheet == nil)
     }
 
     func enterInterval(_ interval: String) async throws {
