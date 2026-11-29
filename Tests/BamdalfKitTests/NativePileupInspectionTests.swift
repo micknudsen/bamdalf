@@ -19,11 +19,16 @@ struct NativePileupInspectionTests {
         #expect(viewer.session.presentation.alignments.count == 20)
         let track = try viewer.coverageTrack()
         #expect(track.accessibilityValue() as? String == "100×")
+        let bitmap = try renderTrackBitmap(in: track, window: viewer.window, height: Int(track.bounds.height))
+        let scale = track.bounds.width / 40
+        let x100 = Int(19.5 * scale)
+        let xEmpty = Int(18.5 * scale)
+        #expect((14..<54).allSatisfy { bitmap.colorAt(x: x100, y: $0) != bitmap.colorAt(x: xEmpty, y: $0) })
         let original = track.frame
         viewer.scroll.contentView.scroll(to: NSPoint(x: 0, y: 40))
         #expect(track.frame == original)
         #expect(track.frame.minY >= viewer.scroll.frame.maxY)
-        try viewer.clickCoverage(track, at: 100, y: 1)
+        try viewer.click(100, in: track, y: 1)
         try await viewer.expectPanel("tiny:100", "Base depth 100   A 90 (90%)   C 0 (0%)   G 0 (0%)   T 10 (10%)")
     }
 
@@ -56,8 +61,13 @@ struct NativePileupInspectionTests {
             let x = Int((Double(101 - start) + 0.5) * track.bounds.width / 21)
             let emptyX = Int((Double(105 - start) + 0.5) * track.bounds.width / 21)
             let barHeight = (0..<height).filter { image.colorAt(x: x, y: $0) != image.colorAt(x: emptyX, y: $0) }.count
-            #expect(barHeight == Int(Double(height) * fraction))
+            #expect(barHeight == Int(40 * fraction))
         }
+        // With one point per base, the 400× peak falls directly below the legend.
+        await viewer.navigate("tiny:115-722")
+        let track = try viewer.coverageTrack()
+        let unit = try renderTrackBitmap(in: track, window: viewer.window, height: Int(track.bounds.height))
+        #expect((14..<54).allSatisfy { unit.colorAt(x: 5, y: $0) != unit.colorAt(x: 6, y: $0) })
     }
 
     @Test
@@ -86,12 +96,12 @@ struct NativePileupInspectionTests {
         }
         // At 399 one record lacks sequence. At 402 both records span the base with deletions.
         #expect(track.accessibilityValue() as? String == "8×")
-        #expect(barHeight(399) == height / 2)
-        #expect(barHeight(400) == height)
+        #expect(barHeight(399) == 20)
+        #expect(barHeight(400) == 40)
         #expect(barHeight(402) == 0)
-        try viewer.clickCoverage(track, at: 399, y: CGFloat(height - 1))
+        try viewer.click(399, in: track, y: CGFloat(height - 1))
         try await viewer.expectPanel("tiny:399 · Reference C", "Base depth 4   A 4 (100%)   C 0 (0%)   G 0 (0%)   T 0 (0%)   Sequence unavailable 1")
-        try viewer.clickCoverage(track, at: 402, y: 1)
+        try viewer.click(402, in: track, y: 1)
         try await viewer.expectPanel("tiny:402 · Reference C", "Base depth 0   A 0   C 0   G 0   T 0   Deletions 2")
         let marked = try renderTrackBitmap(in: track, window: viewer.window, height: height)
         let pileup = try renderAlignmentBitmap(in: viewer.stack, window: viewer.window)
@@ -640,27 +650,16 @@ private struct InspectionWindow {
         await session.submitInterval()?.value
     }
 
-    func click(_ position: Int64, y: CGFloat = 8, count: Int = 1, modifiers: NSEvent.ModifierFlags = []) throws {
+    func click(_ position: Int64, in view: NSView? = nil, y: CGFloat = 8, count: Int = 1, modifiers: NSEvent.ModifierFlags = []) throws {
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = try event(type, position: position, y: y, count: count, modifiers: modifiers)
-            if type == .leftMouseDown { stack.mouseDown(with: event) } else { stack.mouseUp(with: event) }
+            let track = view ?? stack
+            let event = try event(type, position: position, in: track, y: y, count: count, modifiers: modifiers)
+            if type == .leftMouseDown { track.mouseDown(with: event) } else { track.mouseUp(with: event) }
         }
     }
 
     func coverageTrack() throws -> NSView {
         try #require(visibleViews(in: workspace).first { $0.accessibilityLabel() == "Coverage" })
-    }
-
-    func clickCoverage(_ track: NSView, at position: Int64, y: CGFloat) throws {
-        let target = try #require(session.presentation.target)
-        let x = (CGFloat(position - target.start) + 0.5) * track.bounds.width / CGFloat(target.end - target.start + 1)
-        let point = track.convert(NSPoint(x: x, y: y), to: nil)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                eventNumber: 1, clickCount: 1, pressure: 1))
-            if type == .leftMouseDown { track.mouseDown(with: event) } else { track.mouseUp(with: event) }
-        }
     }
 
     func drag(from start: Int64, to end: Int64) throws {
@@ -672,11 +671,12 @@ private struct InspectionWindow {
         stack.mouseUp(with: up)
     }
 
-    func event(_ type: NSEvent.EventType, position: Int64, xOffset: CGFloat = 0, y: CGFloat = 8, count: Int = 1,
+    func event(_ type: NSEvent.EventType, position: Int64, in view: NSView? = nil, xOffset: CGFloat = 0, y: CGFloat = 8, count: Int = 1,
                modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
         let target = try #require(session.presentation.target)
-        let x = (CGFloat(position - target.start) + 0.5) * stack.bounds.width / CGFloat(target.end - target.start + 1)
-        let point = stack.convert(NSPoint(x: x + xOffset, y: scroll.contentView.bounds.minY + y), to: nil)
+        let track = view ?? stack
+        let x = (CGFloat(position - target.start) + 0.5) * track.bounds.width / CGFloat(target.end - target.start + 1)
+        let point = track.convert(NSPoint(x: x + xOffset, y: track.visibleRect.minY + y), to: nil)
         return try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: modifiers,
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
             eventNumber: 1, clickCount: count, pressure: 1))

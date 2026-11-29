@@ -15,7 +15,7 @@ base, or Option-click to zoom out. Nearby pans reuse loaded data and preserve
 retained rows and vertical scrolling. Views wider than 10,000 bases show the
 ruler and prompt you to zoom in to see alignments.
 
-At one screen point per base or closer, the coverage track above the reads
+At one screen point per base or closer, the coverage track above the alignments
 shows exact base depth. The tallest bar sets the labeled maximum. Click anywhere
 in a column, including one with zero depth, to see its base depth and A, C, G, T
 counts below the alignments. Counts include all eligible records before display

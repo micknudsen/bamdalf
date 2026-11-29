@@ -346,8 +346,8 @@ public final class ViewerSession {
         var next = presentation
         next.target = preview
         next.previewOffsetInBases = remainder
-        let candidates = origin.isAlignmentSuppressed && target.referenceScale(in: viewportWidth) == nil ? [] :
-            regionalData.previewRecords(in: visibleBases, required: requiredInterval(for: visibleBases))
+        let candidates = needsBAMRecords(for: target)
+            ? regionalData.previewRecords(in: visibleBases, required: requiredInterval(for: visibleBases)) : []
         next.coverage = coverage(for: preview, visible: visibleBases, records:
             regionalData.missingCoverage(for: visibleBases).isEmpty ? candidates : nil)
         let selected = sampling.select(origin.isAlignmentSuppressed ? [] : candidates)
@@ -497,7 +497,7 @@ public final class ViewerSession {
     private var committedRequired: GenomicInterval? {
         let committed = dragOrigin ?? presentation
         guard let target = committed.target, bam?.references.contig(named: target.reference) != nil,
-              !committed.isAlignmentSuppressed || target.referenceScale(in: viewportWidth) != nil else { return nil }
+              needsBAMRecords(for: target) else { return nil }
         return requiredInterval(for: target)
     }
 
@@ -516,7 +516,7 @@ public final class ViewerSession {
 
     private var previewRequired: GenomicInterval? {
         guard let target = presentation.target,
-              !presentation.isAlignmentSuppressed || target.referenceScale(in: viewportWidth) != nil else { return nil }
+              needsBAMRecords(for: target) else { return nil }
         let length = presentation.references.contig(named: target.reference)!.length
         let visible = Self.fractionalVisibleInterval(for: target, offset: presentation.previewOffsetInBases, referenceLength: length)
         return requiredInterval(for: visible)
@@ -657,6 +657,10 @@ public final class ViewerSession {
         return nil
     }
 
+    private func needsBAMRecords(for target: GenomicInterval) -> Bool {
+        target.end - target.start + 1 <= alignmentVisibilityLimit || target.referenceScale(in: viewportWidth) != nil
+    }
+
     private func coverage(for target: GenomicInterval, visible: GenomicInterval, records: @autoclosure () -> [Alignment]?) -> CoverageTrack? {
         guard target.referenceScale(in: viewportWidth) != nil,
               bam?.references.contig(named: target.reference) != nil else { return nil }
@@ -683,7 +687,7 @@ public final class ViewerSession {
             regionalData.trimOptional(keeping: suppressed ? nil : required, recovery: lastSuccessfulCoverage,
                                       maximumBytes: prefetch.maximumBytes, chunkBases: prefetch.chunkBases)
         }
-        let queryBAM = hasAlignments && (!suppressed || target.referenceScale(in: viewportWidth) != nil) ? bam : nil
+        let queryBAM = hasAlignments && needsBAMRecords(for: target) ? bam : nil
         let available = queryBAM != nil ? regionalData.available(for: required) : (records: [], missing: [])
         let detail = target.referenceScale(in: viewportWidth) == nil ? nil : selectedReference
         if suppressed || !available.missing.isEmpty { retirePrefetch() }

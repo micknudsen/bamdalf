@@ -417,7 +417,7 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         referenceRowHeight.constant = presentation.referenceURL == nil ? 0 : 18
         referenceRow.isHidden = presentation.referenceURL == nil || presentation.target == nil
         referenceRow.presentation = presentation
-        coverageHeight.constant = presentation.coverage == nil ? 0 : 40
+        coverageHeight.constant = presentation.coverage == nil ? 0 : GenomicCoverageView.legendHeight + GenomicCoverageView.plotHeight
         coverage.isHidden = presentation.coverage == nil
         coverage.presentation = presentation
         ruler.presentation = presentation

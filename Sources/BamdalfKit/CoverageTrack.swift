@@ -44,6 +44,10 @@ enum CoverageTrack {
 
 @MainActor
 final class GenomicCoverageView: GenomicTrackView {
+    // Keep the scale legend above the plotting area, clear of every bar.
+    static let legendHeight: CGFloat = 14
+    static let plotHeight: CGFloat = 40
+
     override var presentation: ViewerPresentation {
         didSet {
             setAccessibilityValue(presentation.coverage?.label)
@@ -71,14 +75,13 @@ final class GenomicCoverageView: GenomicTrackView {
             NSColor.systemGray.setFill()
             for (index, depth) in depths.values.enumerated() where depth > 0 {
                 let offset = CGFloat(depths.start - target.start) + CGFloat(index) - presentation.previewOffsetInBases
-                let height = bounds.height * CGFloat(depth) / CGFloat(depths.maximum)
+                let height = (bounds.height - Self.legendHeight) * CGFloat(depth) / CGFloat(depths.maximum)
                 NSRect(x: offset * scale, y: 0, width: scale, height: height).fill()
             }
         }
-        (coverage.label as NSString).draw(at: NSPoint(x: 3, y: bounds.maxY - 14), withAttributes: [
+        (coverage.label as NSString).draw(at: NSPoint(x: 3, y: bounds.maxY - Self.legendHeight), withAttributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium),
             .foregroundColor: NSColor.labelColor,
-            .backgroundColor: NSColor.textBackgroundColor,
         ])
         // Keep the marker visible over both empty columns and full-height bars.
         presentation.inspectedColumn?.drawOutline(in: bounds, behindBases: true)
