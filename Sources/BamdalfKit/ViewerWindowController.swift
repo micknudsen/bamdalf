@@ -384,6 +384,7 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         presentation.inspectedColumn = InspectedColumn(session.inspection?.depthPosition, in: presentation)
         if isScrolling {
             alignmentStack.updateScrollOffset(presentation.verticalOffset)
+            if alignmentStack.selection != nil { inspector.showVisibilityNote(alignmentStack.selectionVisibilityNote) }
             return
         }
         let referenceLength = presentation.target.flatMap { presentation.references.contig(named: $0.reference)?.length }
@@ -425,7 +426,7 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         ruler.isHidden = presentation.target == nil
         alignmentScroll.isHidden = presentation.target == nil
         alignmentScroll.hasVerticalScroller = presentation.bamURL != nil
-        inspector.show(session.inspection, columnVisible: presentation.inspectedColumn != nil)
+        inspector.show(session.inspection)
         if closedBottom.isActive != (session.inspection == nil) {
             closedBottom.isActive = false
             openBottom.isActive = session.inspection != nil
@@ -444,6 +445,11 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         alignmentStack.presentation = presentation
         alignmentScroll.contentView.scroll(to: NSPoint(x: 0, y: CGFloat(presentation.verticalOffset)))
         alignmentScroll.reflectScrolledClipView(alignmentScroll.contentView)
+        if case .depth = session.inspection {
+            inspector.showVisibilityNote(presentation.inspectedColumn == nil ? "outside current view" : nil)
+        } else {
+            inspector.showVisibilityNote(alignmentStack.selectionVisibilityNote)
+        }
         if presentation.sessionID != displayedSessionID {
             displayedSessionID = presentation.sessionID
             window?.makeFirstResponder(intervalField)

@@ -58,6 +58,25 @@ final class GenomicAlignmentView: GenomicTrackView {
     var inspect: ((AlignmentInspection) -> Void)?
     var selection: AlignmentInspection?
 
+    var selectionVisibilityNote: String? {
+        guard let selection else { return nil }
+        guard let target = presentation.target, target.reference.utf8.elementsEqual(selection.contig.utf8) else {
+            return "outside current view"
+        }
+        let scale = bounds.width / CGFloat(target.end - target.start + 1)
+        let body = recordRect(selection.record, y: 0, in: target, scale: scale)
+        guard body.maxX > 0, body.minX < bounds.width else { return "outside current view" }
+        if presentation.sampledOutInspectionID == selection.record.id { return "Hidden by downsampling" }
+        guard let displayed = presentation.alignments.first(where: { $0.id == selection.record.id }) else { return nil }
+        let rowBody = Self.bodyY(for: displayed.row)
+        if rowBody.upperBound <= visibleRect.minY || rowBody.lowerBound >= visibleRect.maxY { return "Selected row outside view" }
+        if let hit = selection.hit, hit.segment.kind == .aligned || hit.segment.kind == .softClip {
+            let x = columnX(hit.column, in: target, scale: scale)
+            if x + scale <= 0 || x >= bounds.width { return "Selected base outside current view" }
+        }
+        return nil
+    }
+
     private func columnX(_ position: Int64, in target: GenomicInterval, scale: CGFloat) -> CGFloat {
         (CGFloat(position - target.start) - presentation.previewOffsetInBases) * scale
     }

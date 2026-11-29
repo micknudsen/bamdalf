@@ -48,6 +48,7 @@ public struct ViewerPresentation {
     public var isAlignmentSuppressed = false
     public var isLoading = false
     public var isDownsampled = false
+    fileprivate(set) var sampledOutInspectionID: UInt64?
     public var alignments: [Alignment] = []
     public var rowCount = 0
     public var verticalOffset = 0.0
@@ -381,9 +382,7 @@ public final class ViewerSession {
             ? regionalData.previewRecords(in: visibleBases, required: requiredInterval(for: visibleBases, showingAlignments: !origin.isAlignmentSuppressed)) : []
         next.coverage = coverage(for: preview, visible: visibleBases, records:
             regionalData.missingCoverage(for: visibleBases).isEmpty ? candidates : nil)
-        let selected = sampling.select(origin.isAlignmentSuppressed ? [] : candidates)
-        next.alignments = Self.pack(selected.records, retaining: presentation.alignments)
-        next.isDownsampled = selected.isDownsampled
+        displaySample(origin.isAlignmentSuppressed ? [] : candidates, in: &next, retaining: presentation.alignments)
         next.rowCount = max(presentation.rowCount, (next.alignments.map(\.row).max() ?? -1) + 1)
         next.isLoading = false
         if let bundle = selectedReference {
@@ -754,9 +753,8 @@ public final class ViewerSession {
         next.isAlignmentSuppressed = suppressed
         next.coverage = coverage(for: target, visible: target, records:
             available.missing.contains { $0.distance(to: target) == 0 } ? nil : available.records)
-        let selected = sampling.select(suppressed ? [] : RegionalData.visible(available.records, in: target))
-        next.alignments = Self.pack(selected.records, retaining: continuous ? presentation.alignments : [])
-        next.isDownsampled = selected.isDownsampled
+        displaySample(suppressed ? [] : RegionalData.visible(available.records, in: target),
+                      in: &next, retaining: continuous ? presentation.alignments : [])
         if !continuous { next.verticalOffset = 0 }
         let availableRows = (next.alignments.map(\.row).max() ?? -1) + 1
         next.rowCount = continuous ? max(next.rowCount, availableRows) : availableRows
@@ -801,9 +799,7 @@ public final class ViewerSession {
                     guard regionalRequestID == requestID else { return }
                     records = RegionalData.eligible(records + loaded, for: required)
                     if !suppressed && dragOrigin == nil && index + 1 < available.missing.count {
-                        let selected = sampling.select(RegionalData.visible(records, in: target))
-                        presentation.alignments = Self.pack(selected.records, retaining: presentation.alignments)
-                        presentation.isDownsampled = selected.isDownsampled
+                        displaySample(RegionalData.visible(records, in: target), in: &presentation, retaining: presentation.alignments)
                         let requiredRows = (presentation.alignments.map(\.row).max() ?? -1) + 1
                         presentation.rowCount = continuous || scrollGeneration != initialScrollGeneration
                             ? max(presentation.rowCount, requiredRows) : requiredRows
@@ -848,9 +844,8 @@ public final class ViewerSession {
             if case .loading? = presentation.coverage {
                 presentation.coverage = .ready(BaseDepths(in: target, records: records))
             }
-            let selected = sampling.select(presentation.isAlignmentSuppressed ? [] : RegionalData.visible(records, in: target))
-            presentation.alignments = Self.pack(selected.records, retaining: presentation.alignments)
-            presentation.isDownsampled = selected.isDownsampled
+            displaySample(presentation.isAlignmentSuppressed ? [] : RegionalData.visible(records, in: target),
+                          in: &presentation, retaining: presentation.alignments)
             lastSuccessfulRecords = records
             lastSuccessfulCoverage = committedRequired
             let requiredRows = (presentation.alignments.map(\.row).max() ?? -1) + 1
@@ -894,6 +889,20 @@ public final class ViewerSession {
         guard offset != presentation.verticalOffset else { return }
         scrollGeneration += 1
         presentation.verticalOffset = offset
+    }
+
+    private func displaySample(_ candidates: [Alignment], in view: inout ViewerPresentation, retaining previous: [Alignment]) {
+        let sample = sampling.select(candidates)
+        view.alignments = Self.pack(sample.records, retaining: previous)
+        view.isDownsampled = sample.isDownsampled
+        view.sampledOutInspectionID = sampledOutInspection(in: view, candidates: candidates)
+    }
+
+    private func sampledOutInspection(in view: ViewerPresentation, candidates: [Alignment]) -> UInt64? {
+        guard view.isDownsampled, case .alignment(let selection) = inspection,
+              !view.alignments.contains(where: { $0.id == selection.record.id }),
+              candidates.contains(where: { $0.id == selection.record.id }) else { return nil }
+        return selection.record.id
     }
 
     private static func pack(_ records: [Alignment], retaining previous: [Alignment] = []) -> [Alignment] {
@@ -975,6 +984,7 @@ public final class ViewerSession {
         restored.message = lastSuccessful?.message ?? "Enter a genomic interval"
         restored.isLoading = false
         restored.isDownsampled = lastSuccessful?.isDownsampled ?? false
+        restored.sampledOutInspectionID = sampledOutInspection(in: restored, candidates: lastSuccessfulRecords)
         restored.isAlignmentSuppressed = lastSuccessful?.isAlignmentSuppressed ?? false
         if let coverage = lastSuccessfulCoverage {
             // Restoration already holds a complete result, even if intervening
