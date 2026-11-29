@@ -158,7 +158,7 @@ alert, preserving any newer draft. Wider than 10,000 bases, the app shows
 still runs if the viewport provides at least one screen point per base for
 the coverage track. The
 [initial visibility measurements](performance/visibility-2026-11-07.md) document
-that default and its limitations.
+that default and its limitations. The [combined inspection qualification](performance/coverage-pan-2026-11-29.md) records the two click targets and the elapsed times to pan movement and complete coverage.
 
 Nearby typed targets on the same reference retain rows and vertical scrolling.
 Disjoint targets, reference changes, and returns from ruler-only display start

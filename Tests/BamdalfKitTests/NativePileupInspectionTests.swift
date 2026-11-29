@@ -367,29 +367,43 @@ struct NativePileupInspectionTests {
         try await viewer.expectPanel("reverse-events", marker)
     }
 
-    @Test(arguments: ["bai", "csi"])
-    func coverageAndDisplayedAlignmentShareOnePanel(index: String) async throws {
+    @Test(arguments: ["bai", "csi"], [false, true])
+    func coverageAndDisplayedAlignmentShareOnePanel(index: String, withReference: Bool) async throws {
         let files = try FixtureFiles()
         defer { files.remove() }
         let session = ViewerSession(prefetch: .disabled, samplingGroupBudget: 20, samplingSeed: { 42 },
                                     samplingPriority: { _, identity in identity.suffix(8).elementsEqual("sample91".utf8) ? 1 : 0 })
         let viewer = try await InspectionWindow(files: files, index: index, session: session)
         defer { viewer.window.close() }
-        await viewer.navigate("tiny:81-120")
+        if withReference {
+            await session.openReference(try files.reference("known.bref", fasta: inspectionReference("C")))
+        }
+        try await viewer.enterInterval("tiny:81-120")
         let displayed = session.presentation.alignments
         try #require(displayed.count == 20)
         let alignment = try #require(displayed.first { $0.name == "sample91" })
+        let top = alignment.row * 18
+        let original = try renderTrackBitmap(in: viewer.stack, window: viewer.window, height: top + 18)
         let coverage = try viewer.coverageTrack()
         try viewer.click(100, in: coverage)
+        let coordinate = withReference ? "tiny:100 · Reference C" : "tiny:100"
+        let readBase = withReference ? "Read T · Reference C" : "Read T"
         let depth = "Base depth 100   A 90 (90%)   C 0 (0%)   G 0 (0%)   T 10 (10%)"
-        try await viewer.expectPanel("tiny:100", depth)
+        try await viewer.expectPanel(coordinate, depth)
         viewer.scroll.contentView.scroll(to: NSPoint(x: 0, y: CGFloat(alignment.row) * 18))
         try viewer.click(100, in: viewer.stack, y: CGFloat(alignment.row) * 18 + 8 - viewer.stack.visibleRect.minY)
-        try await viewer.expectPanel("sample91", "Primary · tiny:100–100 · Reverse (−) · CIGAR 1M · MAPQ 0\ntiny:100 · Read T · Base quality 0")
+        try await viewer.expectPanel("sample91", "Primary · tiny:100–100 · Reverse (−) · CIGAR 1M · MAPQ 0\ntiny:100 · \(readBase) · Base quality 0")
+        let selected = try renderTrackBitmap(in: viewer.stack, window: viewer.window, height: top + 18)
+        // Compare the record's left outline and the inspected base's top marker separately.
+        let scale = viewer.stack.bounds.width / 40
+        let left = Int(19 * scale) - 1
+        let center = Int(19.5 * scale)
+        #expect(selected.colorAt(x: left, y: top + 8) != original.colorAt(x: left, y: top + 8))
+        #expect(selected.colorAt(x: center, y: top + 1) != original.colorAt(x: center, y: top + 1))
         #expect(viewer.hasLabel("Alignment"))
         #expect(!viewer.hasLabel(depth))
         try viewer.click(100, in: coverage)
-        try await viewer.expectPanel("tiny:100", depth)
+        try await viewer.expectPanel(coordinate, depth)
         #expect(viewer.hasLabel("Depth"))
         #expect(!viewer.hasLabel("sample91"))
         let close = try viewer.closeButton()
