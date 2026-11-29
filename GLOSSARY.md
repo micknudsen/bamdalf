@@ -57,6 +57,9 @@ Selecting a subset of otherwise eligible alignments for display. The intentional
 The number of qualifying aligned base observations at one reference position.
 Overlapping mates can each contribute a base. Deletions and reference skips have separate counts.
 
+**Coverage track**:
+A display of base depth across a genomic interval.
+
 **Query template**:
 The originating sequenced fragment whose segments can yield mate and supplementary alignment records.
 _Avoid_: Read group, which identifies sequencing metadata rather than one fragment.
