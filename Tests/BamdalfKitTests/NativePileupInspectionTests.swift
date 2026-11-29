@@ -9,6 +9,107 @@ struct NativePileupInspectionTests {
         ">tiny\n" + String(repeating: base, count: 2_000) + "\n>other_reference\n" + String(repeating: "A", count: 800)
     }
 
+    @Test
+    func leadingAndMissingSequenceInsertionsKeepTheirBoundaryAndLength() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try InspectionWindow(session: await files.openedSession(fixture: "inspection-events"))
+        defer { viewer.window.close() }
+        await viewer.navigate("tiny:1-38")
+        // The leading cap is clipped at the left edge. Click its visible right half at x=1.
+        try viewer.click(1, in: viewer.stack, xOffset: -7, y: 3)
+        try await viewer.expectPanel("leading", "Primary · tiny:1–3 · Forward (+) · CIGAR 3I3M · MAPQ 60\n3 bp insertion before tiny:1 · Inserted sequence TGA")
+        await viewer.navigate("tiny:191-228")
+        let original = try renderAlignmentBitmap(in: viewer.stack, window: viewer.window)
+        try viewer.click(203, in: viewer.stack, xOffset: -8)
+        try await viewer.expectPanel("missing", "Primary · tiny:201–204 · Forward (+) · CIGAR 2S2M5I2M1S · MAPQ 60\n5 bp insertion after tiny:202 · Sequence unavailable")
+        let selected = try renderAlignmentBitmap(in: viewer.stack, window: viewer.window)
+        #expect(selected.colorAt(x: 192, y: 9) != original.colorAt(x: 192, y: 9))
+        #expect(selected.colorAt(x: 156, y: 2) != original.colorAt(x: 156, y: 2))
+    }
+
+    @Test
+    func clippedBasesShowDistanceFromTheAdjacentBoundaryAndKeepTheirPileupColors() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try InspectionWindow(session: await files.openedSession(fixture: "inspection-events"))
+        defer { viewer.window.close() }
+        await viewer.session.openReference(try files.reference("same.bref", fasta: ">tiny\n" + String(repeating: "A", count: 2_000)))
+        await viewer.navigate("tiny:91-128")
+        let original = try renderAlignmentBitmap(in: viewer.stack, window: viewer.window)
+        let summary = "Primary · tiny:101–112 · Reverse (−) · CIGAR 2S2M3I2M3D4N1M3S · MAPQ 60"
+        try viewer.click(100, in: viewer.stack)
+        try await viewer.expectPanel("reverse-events", summary + "\n1 base before the alignment start at tiny:101 · Read C · Base quality 33")
+        let left = try renderAlignmentBitmap(in: viewer.stack, window: viewer.window)
+        #expect(left.colorAt(x: 152, y: 1) != original.colorAt(x: 152, y: 1))
+        #expect(left.colorAt(x: 148, y: 5) == original.colorAt(x: 148, y: 5))
+        try viewer.click(114, in: viewer.stack)
+        try await viewer.expectPanel("reverse-events", summary + "\n2 bases after the alignment end at tiny:112 · Read T · Base quality 43")
+        let right = try renderAlignmentBitmap(in: viewer.stack, window: viewer.window)
+        #expect(right.colorAt(x: 152, y: 1) == original.colorAt(x: 152, y: 1))
+        #expect(right.colorAt(x: 376, y: 1) != original.colorAt(x: 376, y: 1))
+        #expect(right.colorAt(x: 372, y: 5) == original.colorAt(x: 372, y: 5))
+        await viewer.navigate("tiny:191-228")
+        try viewer.click(200, in: viewer.stack)
+        try await viewer.expectPanel("missing", "Primary · tiny:201–204 · Forward (+) · CIGAR 2S2M5I2M1S · MAPQ 60\n1 base before the alignment start at tiny:201 · Read sequence unavailable")
+    }
+
+    @Test
+    func deletionAndReferenceSkipHighlightTheirWholeConnectorAndReportTheClickedCoordinate() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try InspectionWindow(session: await files.openedSession(fixture: "inspection-events"))
+        defer { viewer.window.close() }
+        await viewer.navigate("tiny:91-128")
+        let summary = "Primary · tiny:101–112 · Reverse (−) · CIGAR 2S2M3I2M3D4N1M3S · MAPQ 60"
+        let original = try renderAlignmentBitmap(in: viewer.stack, window: viewer.window)
+        try viewer.click(106, in: viewer.stack, y: 9)
+        try await viewer.expectPanel("reverse-events", summary + "\nDeletion · tiny:105–107 · 3 bp · Clicked tiny:106")
+        let deletion = try renderAlignmentBitmap(in: viewer.stack, window: viewer.window)
+        try viewer.click(110, in: viewer.stack, y: 9)
+        try await viewer.expectPanel("reverse-events", summary + "\nReference skip · tiny:108–111 · 4 bp · Clicked tiny:110")
+        let skip = try renderAlignmentBitmap(in: viewer.stack, window: viewer.window)
+        // The three deleted columns occupy x=224..<272 and the four skipped columns x=272..<336.
+        for x in [224, 250, 271] {
+            #expect(deletion.colorAt(x: x, y: 1) != original.colorAt(x: x, y: 1))
+            #expect(skip.colorAt(x: x, y: 1) == original.colorAt(x: x, y: 1))
+        }
+        for x in [272, 302, 335] {
+            #expect(deletion.colorAt(x: x, y: 1) == original.colorAt(x: x, y: 1))
+            #expect(skip.colorAt(x: x, y: 1) != original.colorAt(x: x, y: 1))
+        }
+    }
+
+    @Test(arguments: ["bai", "csi"])
+    func insertionMarkerAndExposedBasesHaveDistinctHitsAndHighlights(index: String) async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try InspectionWindow(session: await files.openedSession(fixture: "inspection-events", indexFormat: index))
+        defer { viewer.window.close() }
+        await viewer.navigate("tiny:91-128")
+        let summary = "Primary · tiny:101–112 · Reverse (−) · CIGAR 2S2M3I2M3D4N1M3S · MAPQ 60"
+        let marker = summary + "\n3 bp insertion after tiny:102 · Inserted sequence GTA"
+        let original = try renderAlignmentBitmap(in: viewer.stack, window: viewer.window)
+        // At 16 points per base the insertion stem is at x=192. Its caps extend two points to either side.
+        try viewer.click(103, in: viewer.stack, xOffset: -8)
+        try await viewer.expectPanel("reverse-events", marker)
+        let insertion = try renderAlignmentBitmap(in: viewer.stack, window: viewer.window)
+        #expect(insertion.colorAt(x: 192, y: 9) != original.colorAt(x: 192, y: 9))
+        #expect(insertion.colorAt(x: 160, y: 2) != original.colorAt(x: 160, y: 2))
+        try viewer.click(102, in: viewer.stack, xOffset: 6, y: 8)
+        try await viewer.expectPanel("reverse-events", summary + "\ntiny:102 · Read A · Base quality 35")
+        let left = try renderAlignmentBitmap(in: viewer.stack, window: viewer.window)
+        try viewer.click(102, in: viewer.stack, xOffset: 6.5, y: 3)
+        try await viewer.expectPanel("reverse-events", marker)
+        try viewer.click(103, in: viewer.stack, xOffset: -6, y: 8)
+        try await viewer.expectPanel("reverse-events", summary + "\ntiny:103 · Read C · Base quality 39")
+        let right = try renderAlignmentBitmap(in: viewer.stack, window: viewer.window)
+        #expect(left.colorAt(x: 184, y: 1) != right.colorAt(x: 184, y: 1))
+        #expect(left.colorAt(x: 200, y: 1) != right.colorAt(x: 200, y: 1))
+        try viewer.click(103, in: viewer.stack, xOffset: -6.5, y: 15)
+        try await viewer.expectPanel("reverse-events", marker)
+    }
+
     @Test(arguments: ["bai", "csi"])
     func coverageAndDisplayedAlignmentShareOnePanel(index: String) async throws {
         let files = try FixtureFiles()
@@ -94,7 +195,9 @@ struct NativePileupInspectionTests {
         try clickAlignment(start: 810, base: 812)
         let name = String(repeating: "template-", count: 18) + "mates"
         let first = "Primary · tiny:810–813 · Forward (+) · CIGAR 2M1I2M · MAPQ unavailable (255)"
-        try await viewer.expectPanel(name, first + "\ntiny:812 · Read C · Reference C · Base quality 34")
+        try await viewer.expectPanel(name, first + "\n1 bp insertion after tiny:811 · Inserted sequence T")
+        try clickAlignment(start: 810, base: 813)
+        try await viewer.expectPanel(name, first + "\ntiny:813 · Read A · Reference C · Base quality 35")
         let mate = try #require(viewer.visibleViews(in: viewer.workspace).compactMap { $0 as? NSTextField }.first { $0.stringValue == "Read 1" })
         #expect(mate.frame.width >= mate.intrinsicContentSize.width)
         try clickAlignment(start: 812, base: 813)
@@ -978,10 +1081,10 @@ private struct InspectionWindow {
         await session.submitInterval()?.value
     }
 
-    func click(_ position: Int64, in view: NSView? = nil, y: CGFloat = 8, count: Int = 1, modifiers: NSEvent.ModifierFlags = []) throws {
+    func click(_ position: Int64, in view: NSView? = nil, xOffset: CGFloat = 0, y: CGFloat = 8, count: Int = 1, modifiers: NSEvent.ModifierFlags = []) throws {
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let track = try view ?? coverageTrack()
-            let event = try event(type, position: position, in: track, y: y, count: count, modifiers: modifiers)
+            let event = try event(type, position: position, in: track, xOffset: xOffset, y: y, count: count, modifiers: modifiers)
             if type == .leftMouseDown { track.mouseDown(with: event) } else { track.mouseUp(with: event) }
         }
     }

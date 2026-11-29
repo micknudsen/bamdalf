@@ -88,20 +88,13 @@ struct DepthInspection {
 struct AlignmentInspection {
     let record: Alignment
     let contig: String
-    struct Base {
-        let position: Int64
-        let letter: UInt8?
-        let quality: UInt8?
-
-        init(position: Int64, segment: AlignmentSegment) {
-            self.position = position
-            let offset = Int(position - segment.start)
-            var sequence = segment.sequence
-            letter = sequence?.withUTF8 { $0[offset] }
-            quality = segment.qualities?[offset]
-        }
+    struct Hit {
+        let segment: AlignmentSegment
+        /// Pileup drawing column. For an insertion this is the boundary's right column.
+        let column: Int64
     }
-    let base: Base?
+    let hit: Hit?
+    var alignedPosition: Int64? { hit?.segment.kind == .aligned ? hit?.column : nil }
     var reference: UInt8?
 
     var detail: String {
@@ -110,16 +103,40 @@ struct AlignmentInspection {
         let mapq = record.mappingQuality == 255 ? "MAPQ unavailable (255)" : "MAPQ \(record.mappingQuality)"
         let placement = record.isSupplementary ? "Supplementary" : "Primary"
         let summary = [placement, interval, strand, "CIGAR \(record.cigar)", mapq].joined(separator: " · ")
-        guard let base else { return summary }
-        var baseFields = ["\(contig):\(formatCoordinate(base.position))"]
-        if let letter = base.letter {
+        guard let hit else { return summary }
+        let segment = hit.segment
+        if segment.kind == .insertion {
+            let boundary = segment.start == 1 ? "before \(contig):1" : "after \(contig):\(formatCoordinate(segment.start - 1))"
+            let sequence = segment.sequence.map { "Inserted sequence \($0)" } ?? "Sequence unavailable"
+            return summary + "\n\(segment.insertionLength) bp insertion \(boundary) · \(sequence)"
+        }
+        if segment.kind == .deletion || segment.kind == .skip {
+            let kind = segment.kind == .deletion ? "Deletion" : "Reference skip"
+            let interval = "\(contig):\(formatCoordinate(segment.start))–\(formatCoordinate(segment.end - 1))"
+            return summary + "\n\(kind) · \(interval) · \(segment.end - segment.start) bp · Clicked \(contig):\(formatCoordinate(hit.column))"
+        }
+        let offset = Int(hit.column - segment.start)
+        var sequence = segment.sequence
+        let letter = sequence?.withUTF8 { $0[offset] }
+        let location: String
+        if segment.kind == .softClip {
+            let leading = hit.column < record.referenceStart
+            let boundary = leading ? record.referenceStart : record.referenceEnd
+            let distance = abs(hit.column - boundary)
+            let direction = leading ? "before the alignment start" : "after the alignment end"
+            location = "\(distance) \(distance == 1 ? "base" : "bases") \(direction) at \(contig):\(formatCoordinate(boundary))"
+        } else {
+            location = "\(contig):\(formatCoordinate(hit.column))"
+        }
+        var baseFields = [location]
+        if let letter {
             baseFields.append("Read \(UnicodeScalar(letter))")
         } else {
             baseFields.append("Read sequence unavailable")
         }
         if let reference { baseFields.append("Reference \(UnicodeScalar(reference))") }
-        if base.letter != nil {
-            if let score = base.quality, score != 255 {
+        if letter != nil {
+            if let score = segment.qualities?[offset], score != 255 {
                 baseFields.append("Base quality \(score)")
             } else {
                 baseFields.append("Base quality unavailable")

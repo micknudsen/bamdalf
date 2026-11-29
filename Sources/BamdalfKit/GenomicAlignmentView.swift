@@ -72,16 +72,42 @@ final class GenomicAlignmentView: GenomicTrackView {
         return record.isReverse ? record.segments.firstIndex(where: block) : record.segments.lastIndex(where: block)
     }
 
+    private func recordRect(_ record: Alignment, y: CGFloat, in target: GenomicInterval, scale: CGFloat) -> NSRect {
+        NSRect(x: columnX(record.drawnStart, in: target, scale: scale), y: y,
+               width: CGFloat(record.drawnEnd - record.drawnStart + 1) * scale, height: 12)
+    }
+
+    /// A stem and two caps clipped to the record's width, shared by painting and pointer hits.
+    private func insertionMarker(at x: CGFloat, in body: NSRect) -> NSBezierPath {
+        let clip = body.insetBy(dx: 0, dy: -1)
+        let path = NSBezierPath()
+        for rect in [NSRect(x: x - 0.75, y: body.minY, width: 1.5, height: body.height),
+                     NSRect(x: x - 2, y: body.minY - 0.75, width: 4, height: 1.5),
+                     NSRect(x: x - 2, y: body.maxY - 0.75, width: 4, height: 1.5)] {
+            let visible = rect.intersection(clip)
+            if !visible.isEmpty { path.appendRect(visible) }
+        }
+        return path
+    }
+
     override func inspectionAction(at point: NSPoint) -> (() -> Void)? {
         guard let target = presentation.target, let inspect, point.y >= 0 else { return nil }
         let row = Int(point.y / Self.rowHeight)
-        guard Self.bodyY(for: row).contains(point.y) else { return nil }
+        let y = Self.bodyY(for: row).lowerBound
         let scale = bounds.width / CGFloat(target.end - target.start + 1)
         let position = target.start + Int64(point.x / scale)
         for record in presentation.alignments where record.row == row {
+            for insertion in record.segments.reversed() where insertion.kind == .insertion {
+                let x = columnX(insertion.start, in: target, scale: scale)
+                guard abs(point.x - x) <= 2 else { continue }
+                let body = recordRect(record, y: y, in: target, scale: scale)
+                if insertionMarker(at: x, in: body).contains(point) {
+                    let hit = scale >= 1 ? AlignmentInspection.Hit(segment: insertion, column: insertion.start) : nil
+                    return { inspect(AlignmentInspection(record: record, contig: target.reference, hit: hit)) }
+                }
+            }
             guard let index = record.segments.firstIndex(where: { $0.start <= position && position < $0.end }) else { continue }
             let segment = record.segments[index]
-            let y = Self.bodyY(for: row).lowerBound
             let rect = segmentRect(segment, y: y, in: target, scale: scale)
             switch segment.kind {
             case .aligned, .softClip:
@@ -91,9 +117,8 @@ final class GenomicAlignmentView: GenomicTrackView {
                 guard abs(point.y - rect.midY) <= 1 else { continue }
             case .insertion: continue
             }
-            let aligned = scale >= 1 && segment.kind == .aligned
-            let base = aligned ? AlignmentInspection.Base(position: position, segment: segment) : nil
-            let selection = AlignmentInspection(record: record, contig: target.reference, base: base)
+            let hit = scale >= 1 ? AlignmentInspection.Hit(segment: segment, column: position) : nil
+            let selection = AlignmentInspection(record: record, contig: target.reference, hit: hit)
             return { inspect(selection) }
         }
         return nil
@@ -144,24 +169,7 @@ final class GenomicAlignmentView: GenomicTrackView {
                     path.move(to: NSPoint(x: rect.minX, y: rect.midY))
                     path.line(to: NSPoint(x: rect.maxX, y: rect.midY))
                     path.stroke()
-                case .insertion:
-                    // Clip decoration to this record's full drawn extent. It
-                    // cannot widen the genomic axis or force retained rows apart.
-                    NSGraphicsContext.saveGraphicsState()
-                    NSBezierPath(rect: NSRect(x: CGFloat(Double(alignment.drawnStart - target.start) - presentation.previewOffsetInBases) * scale,
-                                              y: y - 1, width: CGFloat(alignment.drawnEnd - alignment.drawnStart + 1) * scale,
-                                              height: 14)).addClip()
-                    NSColor.systemPurple.setStroke()
-                    let path = NSBezierPath()
-                    path.lineWidth = 1.5
-                    path.move(to: NSPoint(x: x, y: y))
-                    path.line(to: NSPoint(x: x, y: y + 12))
-                    for edge in [y, y + 12] {
-                        path.move(to: NSPoint(x: x - 2, y: edge))
-                        path.line(to: NSPoint(x: x + 2, y: edge))
-                    }
-                    path.stroke()
-                    NSGraphicsContext.restoreGraphicsState()
+                case .insertion: break // Painted above both neighboring blocks.
                 case .softClip:
                     if let sequence = segment.sequence {
                         NSGraphicsContext.saveGraphicsState()
@@ -181,18 +189,27 @@ final class GenomicAlignmentView: GenomicTrackView {
                     }
                 }
             }
-            if let selection, selection.record.id == alignment.id {
-                let left = columnX(alignment.drawnStart, in: target, scale: scale)
-                let width = CGFloat(alignment.drawnEnd - alignment.drawnStart + 1) * scale
-                let outline = NSBezierPath(rect: NSRect(x: left - 0.5, y: y - 0.5, width: width + 1, height: 13))
+            let selected = selection?.record.id == alignment.id ? selection : nil
+            lazy var body = recordRect(alignment, y: y, in: target, scale: scale)
+            for segment in alignment.segments where segment.kind == .insertion {
+                let highlighted = scale >= 1 && selected?.hit?.segment.kind == .insertion && selected?.hit?.column == segment.start
+                (highlighted ? NSColor.controlAccentColor : .systemPurple).setFill()
+                insertionMarker(at: columnX(segment.start, in: target, scale: scale), in: body).fill()
+            }
+            if let selected {
+                let outline = NSBezierPath(rect: body.insetBy(dx: -0.5, dy: -0.5))
                 NSColor.controlAccentColor.setStroke()
                 outline.lineWidth = 1
                 outline.stroke()
-                if scale >= 1, let base = selection.base?.position {
-                    let x = columnX(base, in: target, scale: scale)
+                if scale >= 1, let hit = selected.hit, hit.segment.kind != .insertion {
+                    let connector = hit.segment.kind == .deletion || hit.segment.kind == .skip
+                    let first = connector ? hit.segment.start : hit.column
+                    let last = connector ? hit.segment.end : hit.column + 1
+                    let x = columnX(first, in: target, scale: scale)
+                    let width = CGFloat(last - first) * scale
                     NSColor.controlAccentColor.setFill()
                     for edge in [y - 3, y + 13] {
-                        NSRect(x: x, y: edge, width: scale, height: 2).fill()
+                        NSRect(x: x, y: edge, width: width, height: 2).fill()
                     }
                 }
             }

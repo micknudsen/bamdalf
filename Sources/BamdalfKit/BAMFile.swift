@@ -113,23 +113,26 @@ public actor BAMFile {
                 }
                 cigar += "\(length)\(symbols[Int(code)])"
                 switch code {
-                case 0, 4, 7, 8:
+                case 0, 1, 4, 7, 8:
                     guard sequenceLength == 0 || queryOffset + length <= sequenceLength else {
                         throw RegionalLoadError(interval: interval, message: "CIGAR and sequence lengths differ for \(name).")
                     }
                     let bases = sequenceLength == 0 ? nil : String(decoding: sequence[queryOffset..<(queryOffset + length)], as: UTF8.self)
+                    let queryStart = queryOffset
+                    queryOffset += length
+                    if code == 1 {
+                        segments.append(AlignmentSegment(kind: .insertion, start: reference, end: reference,
+                                                         sequence: bases, insertionLength: length))
+                        continue
+                    }
                     let softClip = code == 4
                     let segmentStart = softClip && reference == start ? start - Int64(length) : reference
                     let scores = sequenceLength > 0 && qualities?[0] != 255 ? qualities.map {
-                        Data(bytes: $0.advanced(by: queryOffset), count: length)
+                        Data(bytes: $0.advanced(by: queryStart), count: length)
                     } : nil
                     segments.append(AlignmentSegment(kind: softClip ? .softClip : .aligned, start: segmentStart,
                                                      end: segmentStart + Int64(length), sequence: bases, qualities: scores))
                     if !softClip { reference += Int64(length) }
-                    queryOffset += length
-                case 1:
-                    segments.append(AlignmentSegment(kind: .insertion, start: reference, end: reference, sequence: nil))
-                    queryOffset += length
                 case 2, 3:
                     segments.append(AlignmentSegment(kind: code == 2 ? .deletion : .skip,
                                                      start: reference, end: reference + Int64(length), sequence: nil))
