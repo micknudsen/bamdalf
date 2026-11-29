@@ -154,7 +154,9 @@ with complete coverage is ready immediately, including an empty region.
 Same-target Enter does not reload or reset scrolling. A
 failed region restores the prior successful view before its attached error
 alert, preserving any newer draft. Wider than 10,000 bases, the app shows
-**Zoom in to see alignments** without querying or drawing alignments. The
+**Zoom in to see alignments** and hides the alignment rows. The BAM query
+still runs if the viewport provides at least one screen point per base for
+the coverage track. The
 [initial visibility measurements](performance/visibility-2026-11-07.md) document
 that default and its limitations.
 
@@ -175,7 +177,7 @@ placement, then the complete target shifts inside the reference. For example,
 zoom replaces an older draft/error, while an unchanged limit preserves it.
 Between alignment views, zoom retains surviving rows, row extent, and scrolling,
 including crowded insertion decoration. Crossing above 10,000 bases suppresses
-all alignment retrieval/drawing. Zooming back starts fresh at the top once,
+alignment rows. Zooming back starts fresh at the top once,
 reuses adequate data, and honors newer scrolling while missing data arrives.
 In the alignment area, drag horizontally to preview loaded geometry and ruler
 ticks with the pointer. Fractional-base motion stays smooth; release commits the
