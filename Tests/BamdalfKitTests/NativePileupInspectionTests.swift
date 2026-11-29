@@ -100,6 +100,7 @@ struct NativePileupInspectionTests {
 
     @Test
     func canceledAndFailedBAMOpensKeepTheInspectedAlignment() async throws {
+        if try await runInFilePanelHost("canceledAndFailedBAMOpensKeepTheInspectedAlignment") { return }
         let files = try FixtureFiles()
         defer { files.remove() }
         let viewer = try InspectionWindow(session: await files.openedSession())
