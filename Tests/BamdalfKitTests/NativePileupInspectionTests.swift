@@ -10,6 +10,126 @@ struct NativePileupInspectionTests {
     }
 
     @Test
+    func inspectedBaseFollowsItsRecordAcrossPansZoomAndContigChanges() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try InspectionWindow(session: await files.openedSession())
+        defer { viewer.window.close() }
+        let locus = "tiny:91-128"
+        let detail = "Primary · tiny:101–110 · Forward (+) · CIGAR 10M · MAPQ 60\ntiny:102 · Read C · Base quality 40"
+        try await viewer.enterInterval(locus)
+        try viewer.click(102, in: viewer.stack)
+        try await viewer.expectPanel("pair1", detail)
+        func image() throws -> NSBitmapImageRep { try renderAlignmentBitmap(in: viewer.stack, window: viewer.window) }
+        let selected = try image()
+        // Each base spans 16 points. The marker above base 102 and the record outline are distinct.
+        let marker = selected.colorAt(x: 184, y: 0)
+        let background = selected.colorAt(x: 200, y: 0)
+        let outline = selected.colorAt(x: 200, y: 2)
+        try #require(marker != background && outline != background)
+        try viewer.drag(from: 120, to: 108) // tiny:103-140, eight aligned bases remain on screen.
+        #expect(viewer.hasLabel("Selected base outside current view"))
+        try await viewer.expectPanel("pair1", detail)
+        let partial = try image()
+        #expect(partial.colorAt(x: 40, y: 2) == outline)
+        #expect(partial.colorAt(x: 40, y: 0) == background)
+        try viewer.drag(from: 125, to: 110)
+        #expect(viewer.hasLabel("outside current view"))
+        try await viewer.enterInterval("other_reference:191-228")
+        #expect(viewer.hasLabel("outside current view"))
+        try await viewer.expectPanel("pair1", detail)
+        try await viewer.enterInterval(locus)
+        #expect(!viewer.hasLabel("outside current view"))
+        #expect(try image().colorAt(x: 184, y: 0) == marker)
+
+        try await viewer.enterInterval("tiny:1-380")
+        try viewer.click(102, in: viewer.stack, modifiers: .option) // 760 bases in 608 points.
+        try await viewer.expectPanel("pair1", detail)
+        let wide = try image()
+        #expect(wide.colorAt(x: 81, y: 0) == background)
+        #expect(wide.colorAt(x: 83, y: 2) == outline)
+        try viewer.click(102, in: viewer.stack, count: 2) // Back to 380 bases.
+        #expect(try image().colorAt(x: 162, y: 0) != background)
+        try await viewer.enterInterval("other_reference:191-228")
+        try viewer.click(201, in: viewer.stack)
+        try await viewer.expectPanel("pair2", "Primary · other_reference:201–206 · Reverse (−) · CIGAR 6M · MAPQ 30\nother_reference:201 · Read G · Base quality 40")
+        #expect(!viewer.hasLabel("outside current view"))
+    }
+
+    @Test
+    func selectedBaseAndRecordImmediatelyBeyondTheRightEdgeAreOffscreen() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try await InspectionWindow(files: files)
+        defer { viewer.window.close() }
+        try await viewer.enterInterval("tiny:801-838")
+        try viewer.click(813, in: viewer.stack)
+        let detail = "Primary · tiny:810–813 · Forward (+) · CIGAR 2M1I2M · MAPQ unavailable (255)\ntiny:813 · Read A · Base quality 35"
+        let name = String(repeating: "template-", count: 18) + "mates"
+        try await viewer.expectPanel(name, detail)
+        try await viewer.enterInterval("tiny:550-812") // 263 bases in 608 points.
+        #expect(viewer.hasLabel("Selected base outside current view"))
+        try await viewer.enterInterval("tiny:547-809")
+        #expect(viewer.hasLabel("outside current view"))
+        try await viewer.expectPanel(name, detail)
+    }
+
+    @Test
+    func downsamplingRestoresOnlyTheSelectedSameNameRecord() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        // The shared template in read group b outranks its same-name counterpart in group a.
+        let session = ViewerSession(prefetch: .disabled, samplingGroupBudget: 1, samplingPriority: { _, key in
+            key.contains(UInt8(ascii: "b")) ? 1 : 0
+        })
+        let viewer = try InspectionWindow(session: await files.openedSession(fixture: "sampling", session: session))
+        defer { viewer.window.close() }
+        func rows() throws -> NSBitmapImageRep { try renderTrackBitmap(in: viewer.stack, window: viewer.window, height: 54) }
+        try await viewer.enterInterval("tiny:104-105")
+        let groupB = try rows()
+        try await viewer.enterInterval("tiny:101-103")
+        let before = try rows()
+        try viewer.click(103, in: viewer.stack, y: 45) // Supplementary placement in group a, row 2.
+        let detail = "Supplementary · tiny:103–112 · Forward (+) · CIGAR 10M · MAPQ 0\ntiny:103 · Read A · Base quality unavailable"
+        try await viewer.expectPanel("shared", detail)
+        let marked = try rows()
+        #expect(before.colorAt(x: 500, y: 38) != marked.colorAt(x: 500, y: 38))
+        for y in [2, 20] { #expect(before.colorAt(x: 500, y: y) == marked.colorAt(x: 500, y: y)) }
+        try await viewer.enterInterval("tiny:104-105")
+        try await viewer.expectPanel("shared", detail)
+        #expect(viewer.hasLabel("Hidden by downsampling"))
+        #expect(!viewer.hasLabel("Selected base outside current view"))
+        #expect(try rows().representation(using: .png, properties: [:]) == groupB.representation(using: .png, properties: [:]))
+        try await viewer.enterInterval("tiny:101-103")
+        #expect(!viewer.hasLabel("Hidden by downsampling"))
+        #expect(try rows().representation(using: .png, properties: [:]) == marked.representation(using: .png, properties: [:]))
+    }
+
+    @Test
+    func scrollingAnInspectedRowOutAndBackKeepsTheUserAtTheirChosenOffset() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try InspectionWindow(session: await files.openedSession(fixture: "rows"))
+        defer { viewer.window.close() }
+        try await viewer.enterInterval("tiny:91-128")
+        func rows() throws -> NSBitmapImageRep { try renderAlignmentBitmap(in: viewer.stack, window: viewer.window) }
+        let before = try rows()
+        try viewer.click(102, in: viewer.stack, y: 27) // Second of several identical BAM records.
+        let detail = "Primary · tiny:101–250 · Forward (+) · CIGAR 10S150M10S · MAPQ 60\ntiny:102 · Read A · Base quality unavailable"
+        try await viewer.expectPanel("identical", detail)
+        let marked = try rows()
+        #expect(before.colorAt(x: 184, y: 18) != marked.colorAt(x: 184, y: 18))
+        #expect(before.colorAt(x: 184, y: 0) == marked.colorAt(x: 184, y: 0))
+        for offset: CGFloat in [26, 34, 36, 120, 0] {
+            viewer.scroll.contentView.scroll(to: NSPoint(x: 0, y: offset))
+            #expect(viewer.hasLabel("Selected row outside view") == (offset >= 36))
+            #expect(viewer.stack.visibleRect.minY == offset)
+            try await viewer.expectPanel("identical", detail)
+        }
+        #expect(try rows().representation(using: .png, properties: [:]) == marked.representation(using: .png, properties: [:]))
+    }
+
+    @Test
     func longInsertionSequenceCanBeScrolledToItsLastBaseWithTheAlignmentStillVisible() async throws {
         let files = try FixtureFiles()
         defer { files.remove() }
@@ -1102,6 +1222,20 @@ private struct InspectionWindow {
     func navigate(_ interval: String) async {
         session.editInterval(interval)
         await session.submitInterval()?.value
+    }
+
+    func enterInterval(_ interval: String) async throws {
+        let field = try #require(workspace.subviews.compactMap { $0 as? NSTextField }.first { $0.isEditable })
+        window.makeFirstResponder(field)
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        editor.insertText(interval, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        let deadline = ContinuousClock.now + .seconds(4)
+        while session.presentation.isLoading && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(!session.presentation.isLoading)
+        try #require(session.presentation.target?.formatted.replacingOccurrences(of: ",", with: "") == interval)
     }
 
     func click(_ position: Int64, in view: NSView? = nil, xOffset: CGFloat = 0, y: CGFloat = 8, count: Int = 1, modifiers: NSEvent.ModifierFlags = []) throws {

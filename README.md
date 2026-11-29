@@ -39,6 +39,15 @@ base to see its distance from the alignment boundary, letter, and available
 base quality.
 Click coverage to return to depth, or use **Close** to clear the selection.
 
+Panning or changing contigs keeps the selected alignment and its details in
+the panel. **outside current view** means the whole alignment is offscreen.
+**Selected base outside current view** means part of the alignment is still
+visible and outlined. At wider zoom levels, the panel keeps the base details
+and the individual base marker returns when the scale reaches one point per
+base. **Hidden by downsampling** and **Selected row outside view** identify
+an omitted record and a vertically scrolled-off row, respectively. The
+highlight returns when the same record comes back into view.
+
 While the track shows **Loading coverage…**, click a column to inspect its
 coordinate. The panel fills in the counts as soon as that position is ready.
 The bars and scale appear together once the whole visible interval has been

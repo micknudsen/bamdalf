@@ -20,6 +20,13 @@ public struct GenomicInterval: Equatable, Sendable {
         reference.utf8.elementsEqual(other.reference.utf8)
     }
 
+    /// Include the partially visible neighboring base during a fractional drag.
+    func visibleBases(atOffset offset: Double, referenceLength: Int64) -> Self {
+        Self(reference: reference,
+             start: offset < 0 ? max(1, start - 1) : start,
+             end: offset > 0 && end < referenceLength ? end + 1 : end)
+    }
+
     /// Screen points per base when the viewport can show individual reference cells.
     func referenceScale(in width: Double) -> Double? {
         let scale = width / Double(end - start + 1)
