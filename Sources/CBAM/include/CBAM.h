@@ -20,6 +20,9 @@ uint64_t bamdalf_record_id(const bamdalf_query *query);
 const char *bamdalf_record_name(const bamdalf_query *query);
 int bamdalf_record_read_group(const bamdalf_query *query, const char **read_group);
 uint16_t bamdalf_record_flags(const bamdalf_query *query);
+uint8_t bamdalf_record_mapq(const bamdalf_query *query);
+/* Borrowed for the current record, one Phred byte per stored query base. */
+const uint8_t *bamdalf_record_qualities(const bamdalf_query *query);
 int64_t bamdalf_record_start(const bamdalf_query *query);
 uint32_t bamdalf_record_cigar_count(const bamdalf_query *query);
 uint32_t bamdalf_record_cigar(const bamdalf_query *query, uint32_t operation);

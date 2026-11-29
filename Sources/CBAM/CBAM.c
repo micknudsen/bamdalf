@@ -125,6 +125,8 @@ int bamdalf_record_read_group(const bamdalf_query *query, const char **read_grou
     return *read_group ? 0 : -1;
 }
 uint16_t bamdalf_record_flags(const bamdalf_query *query) { return query->record->core.flag; }
+uint8_t bamdalf_record_mapq(const bamdalf_query *query) { return query->record->core.qual; }
+const uint8_t *bamdalf_record_qualities(const bamdalf_query *query) { return bam_get_qual(query->record); }
 int64_t bamdalf_record_start(const bamdalf_query *query) { return query->record->core.pos; }
 uint32_t bamdalf_record_cigar_count(const bamdalf_query *query) { return query->record->core.n_cigar; }
 uint32_t bamdalf_record_cigar(const bamdalf_query *query, uint32_t operation) { return bam_get_cigar(query->record)[operation]; }

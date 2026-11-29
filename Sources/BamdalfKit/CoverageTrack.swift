@@ -66,6 +66,15 @@ final class GenomicCoverageView: GenomicTrackView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
 
+    var inspect: ((GenomicInterval) -> Void)?
+
+    override func inspectionAction(at point: NSPoint) -> (() -> Void)? {
+        guard presentation.coverage != nil, let target = presentation.target,
+              let scale = target.referenceScale(in: bounds.width), let inspect else { return nil }
+        let base = target.start + Int64(point.x / scale)
+        return { inspect(GenomicInterval(reference: target.reference, start: base, end: base)) }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let coverage = presentation.coverage, let target = presentation.target,
               let scale = target.referenceScale(in: bounds.width) else { return }

@@ -26,6 +26,14 @@ visit another contig, the panel keeps the coordinate and counts and shows
 **outside current view**. Click another base to inspect it, or use **Close**
 to clear the selection and return the space to the pileup.
 
+Click a displayed alignment to switch the panel to its read name, mate when
+known, primary or supplementary status, mapped interval, strand, CIGAR, and
+mapping quality. At one screen point per base or closer, clicking an aligned
+base also shows its position, stored read base, and base quality when
+available. An open reference adds its base beside the read base. The outline
+identifies the selected record and the marker follows the clicked base.
+Click coverage to return to depth, or use **Close** to clear the selection.
+
 While the track shows **Loading coverage…**, click a column to inspect its
 coordinate. The panel fills in the counts as soon as that position is ready.
 The bars and scale appear together once the whole visible interval has been

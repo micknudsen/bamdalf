@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 final class PileupInspectorView: NSView {
+    private let mode = NSTextField(labelWithString: "")
     private let heading = NSTextField(labelWithString: "")
     private let outside = NSTextField(labelWithString: "outside current view")
     private let detail = NSTextField(wrappingLabelWithString: "")
@@ -13,7 +14,7 @@ final class PileupInspectorView: NSView {
         heading.lineBreakMode = .byTruncatingTail
         outside.textColor = .secondaryLabelColor
         outside.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let header = NSStackView(views: [heading, outside])
+        let header = NSStackView(views: [mode, heading, outside])
         header.spacing = 8
         for view in [header, detail, closeButton] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -36,9 +37,19 @@ final class PileupInspectorView: NSView {
     required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
 
     func show(_ inspection: PileupInspection?, columnVisible: Bool) {
-        outside.isHidden = inspection == nil || columnVisible
         isHidden = inspection == nil
-        heading.stringValue = inspection?.heading ?? ""
-        detail.stringValue = inspection?.detail ?? ""
+        outside.isHidden = true
+        switch inspection {
+        case .depth(let depth):
+            mode.stringValue = "Depth"
+            heading.stringValue = depth.heading
+            detail.stringValue = depth.detail
+            outside.isHidden = columnVisible
+        case .alignment(let selection):
+            mode.stringValue = "Alignment"
+            heading.stringValue = selection.heading
+            detail.stringValue = selection.detail
+        case nil: break
+        }
     }
 }

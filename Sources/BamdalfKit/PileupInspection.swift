@@ -65,7 +65,7 @@ struct BaseCounts {
     }
 }
 
-struct PileupInspection {
+struct DepthInspection {
     let position: GenomicInterval
     var reference: UInt8?
     enum Status { case loading, ready(BaseCounts), unavailable }
@@ -82,5 +82,63 @@ struct PileupInspection {
         case .unavailable: "Counts unavailable"
         case .ready(let counts): counts.summary
         }
+    }
+}
+
+struct AlignmentInspection {
+    let record: Alignment
+    let contig: String
+    struct Base {
+        let position: Int64
+        let letter: UInt8?
+        let quality: UInt8?
+
+        init(position: Int64, segment: AlignmentSegment) {
+            self.position = position
+            let offset = Int(position - segment.start)
+            var sequence = segment.sequence
+            letter = sequence?.withUTF8 { $0[offset] }
+            quality = segment.qualities?[offset]
+        }
+    }
+    let base: Base?
+    var reference: UInt8?
+
+    var heading: String {
+        [record.name, record.mateLabel].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    var detail: String {
+        let interval = "\(contig):\(formatCoordinate(record.referenceStart))–\(formatCoordinate(record.referenceEnd))"
+        let strand = record.isReverse ? "Reverse (−)" : "Forward (+)"
+        let mapq = record.mappingQuality == 255 ? "MAPQ unavailable (255)" : "MAPQ \(record.mappingQuality)"
+        let placement = record.isSupplementary ? "Supplementary" : "Primary"
+        let summary = [placement, interval, strand, "CIGAR \(record.cigar)", mapq].joined(separator: " · ")
+        guard let base else { return summary }
+        var baseFields = ["\(contig):\(formatCoordinate(base.position))"]
+        if let letter = base.letter {
+            baseFields.append("Read \(UnicodeScalar(letter))")
+        } else {
+            baseFields.append("Read sequence unavailable")
+        }
+        if let reference { baseFields.append("Reference \(UnicodeScalar(reference))") }
+        if base.letter != nil {
+            if let score = base.quality, score != 255 {
+                baseFields.append("Base quality \(score)")
+            } else {
+                baseFields.append("Base quality unavailable")
+            }
+        }
+        return summary + "\n" + baseFields.joined(separator: " · ")
+    }
+}
+
+enum PileupInspection {
+    case depth(DepthInspection)
+    case alignment(AlignmentInspection)
+
+    var depthPosition: GenomicInterval? {
+        guard case .depth(let depth) = self else { return nil }
+        return depth.position
     }
 }
