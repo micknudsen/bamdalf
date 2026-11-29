@@ -37,7 +37,9 @@ If the requested version is missing or is literally `vX.Y.Z`, ask for it.
    its candidate master commit and the previous published release. For a first
    release, describe the implemented app rather than an imagined feature set.
    If that version is already published, report its URL instead of rebuilding
-   or replacing it.
+   or replacing it. For a new release, run
+   `python3 scripts/check_release_version.py "$RELEASE_TAG"` with the requested
+   tag before proposing notes. If it fails, report the error and stop.
 3. Propose concise, user-facing release notes covering delivered features,
    relevant fixes, requirements, and known product limitations. Distinguish
    measured/tested behavior from unverified claims. Record the candidate commit
@@ -74,7 +76,8 @@ when it establishes actual agreement; a saved draft alone does not.
    succeed on the current, up-to-date PR head. Squash-merge using that exact
    head SHA and record the resulting master commit. A metadata-free release
    uses the agreed existing master commit.
-4. Wait for successful master push CI on that exact release commit. Create an
+4. Wait for successful master push CI on that exact release commit. Repeat the
+   release version check against GitHub immediately before pushing. Create an
    annotated tag for the requested version at the recorded commit and push
    only that tag. Use an authenticated user Git push so the tag workflow runs.
    An existing tag can be reused only as a resume point after verifying its
@@ -90,7 +93,8 @@ when it establishes actual agreement; a saved draft alone does not.
    the app, and bundled licenses. On macOS, verify the extracted app's signature. Report
    any fresh-download/GUI checks that remain unexecuted; these are separate from
    native CI evidence.
-7. Apply the approved notes to the draft, retaining source and build links.
+7. Repeat the release version check before publishing, including when resuming
+   an existing draft. Apply the approved notes to the draft, retaining source and build links.
    Verify the saved notes match the agreement. Explicitly clear the draft
    release's prerelease flag before publishing a normal release; retain that
    flag only for an explicitly requested prerelease. Complete publication

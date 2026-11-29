@@ -60,6 +60,22 @@ and tag suffixes. Releases use normal GitHub release status by default. Keep
 the deployment target in `Package.swift`, HTSlib build flags, and the plist aligned when changing
 the supported OS.
 
+## Check the next version
+
+Before proposing notes or preparing a version PR, run the following command
+with the requested tag from the repository root.
+
+```sh
+python3 scripts/check_release_version.py v1.2.4
+```
+
+From `v1.2.3`, the allowed successors are `v1.2.4` (patch), `v1.3.0` (minor),
+and `v2.0.0` (major). The check reads the most recently published normal
+release from GitHub, regardless of which release carries the Latest badge.
+Drafts and prereleases do not establish a baseline. An explicitly requested
+prerelease uses the same numeric tag rule. With no published normal release,
+only the canonical tag format is checked. A failed GitHub lookup stops preparation.
+
 ## Prepare a version
 
 1. Make the version/build change in a branch and PR. The development version is
@@ -100,13 +116,15 @@ ready to create the release tag.
    ```sh
    git fetch origin master --tags
    git log -1 origin/master
-   git tag -a v1.2.3 origin/master -m "bamdalf v1.2.3"
-   git push origin refs/tags/v1.2.3
+   python3 scripts/check_release_version.py v1.2.3 &&
+     git tag -a v1.2.3 origin/master -m "bamdalf v1.2.3" &&
+     git push origin refs/tags/v1.2.3
    ```
 
 3. The tag push automatically starts **Prepare release**. There is no
-   separate Actions dispatch. It validates the tag/version match, requires the
-   commit to belong to `master`, and waits for successful **master push CI on
+   separate Actions dispatch. It repeats the next-version check, validates the
+   tag/version match, requires the commit to belong to `master`, and waits for
+   successful **master push CI on
    that exact commit**. A green PR run alone is insufficient. It allows up to
    one minute for the push CI run to appear; a missing or failed run stops release
    preparation. An older merged commit is valid even if master has advanced.
@@ -119,7 +137,8 @@ ready to create the release tag.
    Replace the editing reminder with a useful feature summary and limitations;
    review the generated changelog. The draft includes the source commit and a
    link to the workflow run. Keep the Apple Silicon/macOS requirements prominent.
-6. Download and smoke-test the actual draft assets, then publish when satisfied.
+6. Download and smoke-test the actual draft assets, then repeat the
+   next-version check before publishing in case another release has shipped.
    Leave **Set as a prerelease** disabled for a normal release. Publishing is a
    separate human action; this workflow has no automatic publication step.
 
