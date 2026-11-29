@@ -153,13 +153,34 @@ public final class ViewerSession {
         inspection = nil
     }
 
-    func inspect(_ position: GenomicInterval) {
-        var referenceBase: UInt8?
-        if let region = presentation.referenceBases, region.interval.hasSameReference(as: position),
-           region.interval.start <= position.start, position.start <= region.interval.end {
-            referenceBase = region.bases[Int(position.start - region.interval.start)]
+    func inspect(_ selection: AlignmentInspection) {
+        inspectionTask?.cancel()
+        inspectionTask = nil
+        var selected = selection
+        guard let base = selected.base, let bundle = selectedReference else {
+            inspection = .alignment(selected)
+            return
         }
-        inspect(position, referenceBase: referenceBase)
+        let point = GenomicInterval(reference: selected.contig, start: base.position, end: base.position)
+        selected.reference = visibleReferenceBase(at: point)
+        inspection = .alignment(selected)
+        guard selected.reference == nil else { return }
+        inspectionTask = Task {
+            let bases = try? await loadReferenceRegion(bundle, point)
+            guard !Task.isCancelled, selectedReference === bundle, let letter = bases?.first else { return }
+            selected.reference = letter
+            inspection = .alignment(selected)
+        }
+    }
+
+    private func visibleReferenceBase(at point: GenomicInterval) -> UInt8? {
+        guard let region = presentation.referenceBases, region.interval.hasSameReference(as: point),
+              region.interval.start <= point.start, point.start <= region.interval.end else { return nil }
+        return region.bases[Int(point.start - region.interval.start)]
+    }
+
+    func inspect(_ position: GenomicInterval) {
+        inspect(position, referenceBase: visibleReferenceBase(at: position))
     }
 
     private func inspectionQuery(at position: GenomicInterval) -> GenomicInterval? {
@@ -172,8 +193,8 @@ public final class ViewerSession {
     private func inspect(_ position: GenomicInterval, referenceBase: UInt8?) {
         guard let bam, let query = inspectionQuery(at: position) else { return }
         inspectionTask?.cancel()
-        var selected = PileupInspection(position: position, reference: referenceBase)
-        inspection = selected
+        var selected = DepthInspection(position: position, reference: referenceBase)
+        inspection = .depth(selected)
         let reference = selectedReference
         inspectionTask = Task {
             var pointRead: [Alignment]?
@@ -182,7 +203,7 @@ public final class ViewerSession {
                     let bases = try await loadReferenceRegion(reference, position)
                     try Task.checkCancellation()
                     selected.reference = bases.first
-                    inspection = selected
+                    inspection = .depth(selected)
                 }
                 let available = regionalData.available(for: query)
                 let records: [Alignment]
@@ -199,7 +220,7 @@ public final class ViewerSession {
                 selected.status = .unavailable
             }
             guard !Task.isCancelled, self.bam === bam, selectedReference === reference else { return }
-            inspection = selected
+            inspection = .depth(selected)
             if let pointRead {
                 admit(pointRead, for: query)
                 refreshLoadingCoverage()
@@ -236,7 +257,7 @@ public final class ViewerSession {
     }
 
     private func showSources(keepingInterval: Bool, keepingRows: Bool) -> Task<Void, Never>? {
-        if let position = inspection?.position {
+        if let position = inspection?.depthPosition {
             // The visible reference bases still belong to the previous source.
             inspect(position, referenceBase: nil)
         }
@@ -529,7 +550,7 @@ public final class ViewerSession {
     }
 
     private func refreshInspection(afterReading interval: GenomicInterval) {
-        guard var selected = inspection else { return }
+        guard case .depth(var selected) = inspection else { return }
         if case .ready = selected.status { return }
         guard selectedReference == nil || selected.reference != nil,
               let query = inspectionQuery(at: selected.position), interval.distance(to: query) == 0 else { return }
@@ -539,7 +560,7 @@ public final class ViewerSession {
         inspectionTask?.cancel()
         inspectionTask = nil
         selected.status = .ready(BaseCounts(records: available.records, position: query.start, reference: selected.reference))
-        inspection = selected
+        inspection = .depth(selected)
     }
 
     private var previewRequired: GenomicInterval? {

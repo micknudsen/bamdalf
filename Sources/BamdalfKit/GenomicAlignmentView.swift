@@ -55,6 +55,50 @@ final class GenomicAlignmentView: GenomicTrackView {
         differences = visible
     }
 
+    var inspect: ((AlignmentInspection) -> Void)?
+    var selection: AlignmentInspection?
+
+    private func columnX(_ position: Int64, in target: GenomicInterval, scale: CGFloat) -> CGFloat {
+        (CGFloat(position - target.start) - presentation.previewOffsetInBases) * scale
+    }
+
+    private func segmentRect(_ segment: AlignmentSegment, y: CGFloat, in target: GenomicInterval, scale: CGFloat) -> NSRect {
+        NSRect(x: columnX(segment.start, in: target, scale: scale), y: y,
+               width: CGFloat(segment.end - segment.start) * scale, height: 12)
+    }
+
+    private static func pointedSegment(in record: Alignment) -> Int? {
+        let block: (AlignmentSegment) -> Bool = { $0.kind == .aligned || $0.kind == .softClip }
+        return record.isReverse ? record.segments.firstIndex(where: block) : record.segments.lastIndex(where: block)
+    }
+
+    override func inspectionAction(at point: NSPoint) -> (() -> Void)? {
+        guard let target = presentation.target, let inspect, point.y >= 0 else { return nil }
+        let row = Int(point.y / Self.rowHeight)
+        guard Self.bodyY(for: row).contains(point.y) else { return nil }
+        let scale = bounds.width / CGFloat(target.end - target.start + 1)
+        let position = target.start + Int64(point.x / scale)
+        for record in presentation.alignments where record.row == row {
+            guard let index = record.segments.firstIndex(where: { $0.start <= position && position < $0.end }) else { continue }
+            let segment = record.segments[index]
+            let y = Self.bodyY(for: row).lowerBound
+            let rect = segmentRect(segment, y: y, in: target, scale: scale)
+            switch segment.kind {
+            case .aligned, .softClip:
+                guard Self.bodyPath(in: rect, pointed: index == Self.pointedSegment(in: record),
+                                    reverse: record.isReverse).contains(point) else { continue }
+            case .deletion, .skip:
+                guard abs(point.y - rect.midY) <= 1 else { continue }
+            case .insertion: continue
+            }
+            let aligned = scale >= 1 && segment.kind == .aligned
+            let base = aligned ? AlignmentInspection.Base(position: position, segment: segment) : nil
+            let selection = AlignmentInspection(record: record, contig: target.reference, base: base)
+            return { inspect(selection) }
+        }
+        return nil
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         NSColor.textBackgroundColor.setFill()
         dirtyRect.fill()
@@ -63,16 +107,14 @@ final class GenomicAlignmentView: GenomicTrackView {
         let scale = bounds.width / CGFloat(target.end - target.start + 1)
         for alignment in presentation.alignments {
             let bodyY = Self.bodyY(for: alignment.row)
-            guard bodyY.overlaps(dirtyRect.minY...dirtyRect.maxY) else { continue }
+            guard bodyY.overlaps((dirtyRect.minY - 3)...(dirtyRect.maxY + 3)) else { continue }
             let y = bodyY.lowerBound
-            let isBlock: (AlignmentSegment) -> Bool = { $0.kind == .aligned || $0.kind == .softClip }
-            let point = alignment.isReverse ? alignment.segments.firstIndex(where: isBlock) : alignment.segments.lastIndex(where: isBlock)
+            let point = Self.pointedSegment(in: alignment)
             for (index, segment) in alignment.segments.enumerated() {
-                let x = CGFloat(Double(segment.start - target.start) - presentation.previewOffsetInBases) * scale
-                let width = CGFloat(segment.end - segment.start) * scale
+                let rect = segmentRect(segment, y: y, in: target, scale: scale)
+                let x = rect.minX
                 switch segment.kind {
                 case .aligned:
-                    let rect = NSRect(x: x, y: y, width: width, height: 12)
                     if segment.sequence == nil && presentation.referenceURL != nil {
                         NSGraphicsContext.saveGraphicsState()
                         NSBezierPath(rect: rect).addClip()
@@ -99,8 +141,8 @@ final class GenomicAlignmentView: GenomicTrackView {
                     (segment.kind == .deletion ? NSColor.labelColor : NSColor(calibratedRed: 0.40, green: 0.50, blue: 0.62, alpha: 1)).setStroke()
                     let path = NSBezierPath()
                     path.lineWidth = 1
-                    path.move(to: NSPoint(x: x, y: y + 6))
-                    path.line(to: NSPoint(x: x + width, y: y + 6))
+                    path.move(to: NSPoint(x: rect.minX, y: rect.midY))
+                    path.line(to: NSPoint(x: rect.maxX, y: rect.midY))
                     path.stroke()
                 case .insertion:
                     // Clip decoration to this record's full drawn extent. It
@@ -124,8 +166,7 @@ final class GenomicAlignmentView: GenomicTrackView {
                     if let sequence = segment.sequence {
                         NSGraphicsContext.saveGraphicsState()
                         if index == point {
-                            Self.bodyPath(in: NSRect(x: x, y: y, width: width, height: 12),
-                                          pointed: true, reverse: alignment.isReverse).addClip()
+                            Self.bodyPath(in: rect, pointed: true, reverse: alignment.isReverse).addClip()
                         }
                         let bases = Array(sequence.utf8)
                         let first = max(0, min(bases.count, Int(floor((dirtyRect.minX - x) / scale))))
@@ -136,8 +177,22 @@ final class GenomicAlignmentView: GenomicTrackView {
                         }
                         NSGraphicsContext.restoreGraphicsState()
                     } else {
-                        Self.drawOutline(in: NSRect(x: x, y: y, width: width, height: 12),
-                                         pointed: index == point, reverse: alignment.isReverse)
+                        Self.drawOutline(in: rect, pointed: index == point, reverse: alignment.isReverse)
+                    }
+                }
+            }
+            if let selection, selection.record.id == alignment.id {
+                let left = columnX(alignment.drawnStart, in: target, scale: scale)
+                let width = CGFloat(alignment.drawnEnd - alignment.drawnStart + 1) * scale
+                let outline = NSBezierPath(rect: NSRect(x: left - 0.5, y: y - 0.5, width: width + 1, height: 13))
+                NSColor.controlAccentColor.setStroke()
+                outline.lineWidth = 1
+                outline.stroke()
+                if scale >= 1, let base = selection.base?.position {
+                    let x = columnX(base, in: target, scale: scale)
+                    NSColor.controlAccentColor.setFill()
+                    for edge in [y - 3, y + 13] {
+                        NSRect(x: x, y: edge, width: scale, height: 2).fill()
                     }
                 }
             }

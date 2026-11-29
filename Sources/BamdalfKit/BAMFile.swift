@@ -96,6 +96,7 @@ public actor BAMFile {
                 if index & 255 == 0 { try Task.checkCancellation() }
                 return UInt8(bitPattern: bamdalf_record_base(query, Int32(index)))
             }
+            let qualities = bamdalf_record_qualities(query)
             var segments: [AlignmentSegment] = []
             var cigar = ""
             for index in 0..<cigarCount {
@@ -119,8 +120,11 @@ public actor BAMFile {
                     let bases = sequenceLength == 0 ? nil : String(decoding: sequence[queryOffset..<(queryOffset + length)], as: UTF8.self)
                     let softClip = code == 4
                     let segmentStart = softClip && reference == start ? start - Int64(length) : reference
+                    let scores = sequenceLength > 0 && qualities?[0] != 255 ? qualities.map {
+                        Data(bytes: $0.advanced(by: queryOffset), count: length)
+                    } : nil
                     segments.append(AlignmentSegment(kind: softClip ? .softClip : .aligned, start: segmentStart,
-                                                     end: segmentStart + Int64(length), sequence: bases))
+                                                     end: segmentStart + Int64(length), sequence: bases, qualities: scores))
                     if !softClip { reference += Int64(length) }
                     queryOffset += length
                 case 1:
@@ -140,7 +144,8 @@ public actor BAMFile {
                 throw RegionalLoadError(interval: interval, message: "CIGAR and sequence lengths differ for \(name).")
             }
             let alignment = Alignment(id: bamdalf_record_id(query), name: name, readGroup: readGroup.map { String(cString: $0) },
-                                      cigar: cigar, isReverse: flags & 16 != 0, referenceStart: start,
+                                      cigar: cigar, flags: flags, mappingQuality: bamdalf_record_mapq(query),
+                                      referenceStart: start,
                                       referenceEnd: reference - 1, segments: segments)
             guard start >= 1, alignment.indexedEnd <= referenceLength else {
                 throw RegionalLoadError(interval: interval, message: "Alignment \(name) exceeds the reference bounds.")

@@ -213,13 +213,14 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         zoomInButton.target = self
         inspector.closeButton.target = self
         inspector.closeButton.action = #selector(closeInspection)
+        coverage.inspect = { [weak session] in session?.inspect($0) }
+        alignmentStack.inspect = { [weak session] in session?.inspect($0) }
         for track in [alignmentStack, coverage] as [GenomicTrackView] {
             track.canNavigate = { [weak self] in
                 guard let self else { return false }
                 return self.session.presentation.target != nil && !self.session.presentation.isOpening
                     && self.window?.attachedSheet == nil
             }
-            track.inspect = { [weak session] in session?.inspect($0) }
             track.beginDrag = { [weak session] in session?.beginAlignmentDrag() }
             track.previewDrag = { [weak session] in session?.previewAlignmentDrag(horizontalFraction: $0) }
             track.endDrag = { [weak session] in session?.endAlignmentDrag() }
@@ -380,7 +381,7 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         isRendering = true
         defer { isRendering = false }
         var presentation = session.presentation
-        presentation.inspectedColumn = InspectedColumn(session.inspection?.position, in: presentation)
+        presentation.inspectedColumn = InspectedColumn(session.inspection?.depthPosition, in: presentation)
         if isScrolling {
             alignmentStack.updateScrollOffset(presentation.verticalOffset)
             return
@@ -435,6 +436,11 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         alignmentStack.frame = NSRect(x: 0, y: 0, width: size.width,
                                       height: max(CGFloat(presentation.rowCount) * GenomicAlignmentView.rowHeight,
                                                   size.height + CGFloat(presentation.verticalOffset)))
+        if case .alignment(let selection) = session.inspection {
+            alignmentStack.selection = selection
+        } else {
+            alignmentStack.selection = nil
+        }
         alignmentStack.presentation = presentation
         alignmentScroll.contentView.scroll(to: NSPoint(x: 0, y: CGFloat(presentation.verticalOffset)))
         alignmentScroll.reflectScrolledClipView(alignmentScroll.contentView)

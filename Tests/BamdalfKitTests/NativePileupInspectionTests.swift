@@ -10,6 +10,152 @@ struct NativePileupInspectionTests {
     }
 
     @Test(arguments: ["bai", "csi"])
+    func coverageAndDisplayedAlignmentShareOnePanel(index: String) async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let session = ViewerSession(prefetch: .disabled, samplingGroupBudget: 20, samplingSeed: { 42 },
+                                    samplingPriority: { _, identity in identity.suffix(8).elementsEqual("sample91".utf8) ? 1 : 0 })
+        let viewer = try await InspectionWindow(files: files, index: index, session: session)
+        defer { viewer.window.close() }
+        await viewer.navigate("tiny:81-120")
+        let displayed = session.presentation.alignments
+        try #require(displayed.count == 20)
+        let alignment = try #require(displayed.first { $0.name == "sample91" })
+        let coverage = try viewer.coverageTrack()
+        try viewer.click(100, in: coverage)
+        let depth = "Base depth 100   A 90 (90%)   C 0 (0%)   G 0 (0%)   T 10 (10%)"
+        try await viewer.expectPanel("tiny:100", depth)
+        viewer.scroll.contentView.scroll(to: NSPoint(x: 0, y: CGFloat(alignment.row) * 18))
+        try viewer.click(100, in: viewer.stack, y: CGFloat(alignment.row) * 18 + 8 - viewer.stack.visibleRect.minY)
+        try await viewer.expectPanel("sample91", "Primary · tiny:100–100 · Reverse (−) · CIGAR 1M · MAPQ 0\ntiny:100 · Read T · Base quality 0")
+        #expect(viewer.hasLabel("Alignment"))
+        #expect(!viewer.hasLabel(depth))
+        try viewer.click(100, in: coverage)
+        try await viewer.expectPanel("tiny:100", depth)
+        #expect(viewer.hasLabel("Depth"))
+        #expect(!viewer.hasLabel("sample91"))
+        let close = try viewer.closeButton()
+        close.sendAction(close.action, to: close.target)
+        #expect(!viewer.visibleViews(in: viewer.workspace).contains(close))
+    }
+
+    @Test
+    func selectedAlignmentOutlinesOneRowAndMarksTheClickedMismatch() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try InspectionWindow(session: await files.openedSession())
+        defer { viewer.window.close() }
+        await viewer.session.openReference(try files.reference("reference.bref", fasta: inspectionReference("t")))
+        await viewer.navigate("tiny:91-128")
+        let original = try renderAlignmentBitmap(in: viewer.stack, window: viewer.window)
+        let summary = "Primary · tiny:101–110 · Forward (+) · CIGAR 10M · MAPQ 60"
+        try viewer.click(102, in: viewer.stack)
+        try viewer.click(120, in: viewer.stack) // A separate empty-space click during the recognition delay.
+        try await viewer.expectPanel("pair1", summary + "\ntiny:102 · Read C · Reference t · Base quality 40")
+        let selected = try renderAlignmentBitmap(in: viewer.stack, window: viewer.window)
+        // At 16 points per base, the body spans x = 160..<320, and C spans 176..<192.
+        #expect((0...3).contains { selected.colorAt(x: 220, y: $0) != original.colorAt(x: 220, y: $0) })
+        #expect((0...15).contains { selected.colorAt(x: 184, y: $0) != selected.colorAt(x: 200, y: $0)
+            && selected.colorAt(x: 184, y: $0) != original.colorAt(x: 184, y: $0) })
+        for y in 4...13 {
+            #expect((178...189).allSatisfy { selected.colorAt(x: $0, y: y) == original.colorAt(x: $0, y: y) })
+        }
+        try viewer.click(103, in: viewer.stack)
+        let updated = summary + "\ntiny:103 · Read G · Reference t · Base quality 40"
+        try await viewer.expectPanel("pair1", updated)
+        let moved = try renderAlignmentBitmap(in: viewer.stack, window: viewer.window)
+        #expect(moved.representation(using: .png, properties: [:]) != selected.representation(using: .png, properties: [:]))
+        try viewer.click(102, in: viewer.stack, y: 17)
+        try await viewer.finishGesture()
+        try viewer.click(120, in: viewer.stack)
+        try await viewer.finishGesture()
+        let reference = try #require(viewer.visibleViews(in: viewer.workspace).first { $0.accessibilityLabel() == "Reference sequence" })
+        try viewer.click(101, in: reference)
+        try await viewer.expectPanel("pair1", updated)
+        let close = try viewer.closeButton()
+        close.sendAction(close.action, to: close.target)
+        let cleared = try renderAlignmentBitmap(in: viewer.stack, window: viewer.window)
+        #expect(cleared.representation(using: .png, properties: [:]) == original.representation(using: .png, properties: [:]))
+    }
+
+    @Test
+    func sameNameRecordsReportTheirOwnQualitiesAtTheZoomThreshold() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try await InspectionWindow(files: files)
+        defer { viewer.window.close() }
+        await viewer.session.openReference(try files.reference("known.bref", fasta: inspectionReference("C")))
+        let width = Int(viewer.stack.bounds.width)
+        await viewer.navigate("tiny:801-\(800 + width)")
+        func clickAlignment(start: Int64, base: Int64, count: Int = 1, modifiers: NSEvent.ModifierFlags = []) throws {
+            let row = try #require(viewer.session.presentation.alignments.first { $0.referenceStart == start }?.row)
+            try viewer.click(base, in: viewer.stack, y: CGFloat(row * 18 + 9), count: count, modifiers: modifiers)
+        }
+        try clickAlignment(start: 810, base: 812)
+        let name = String(repeating: "template-", count: 18) + "mates"
+        let first = "Primary · tiny:810–813 · Forward (+) · CIGAR 2M1I2M · MAPQ unavailable (255)"
+        try await viewer.expectPanel(name, first + "\ntiny:812 · Read C · Reference C · Base quality 34")
+        let mate = try #require(viewer.visibleViews(in: viewer.workspace).compactMap { $0 as? NSTextField }.first { $0.stringValue == "Read 1" })
+        #expect(mate.frame.width >= mate.intrinsicContentSize.width)
+        try clickAlignment(start: 812, base: 813)
+        let second = "Supplementary · tiny:812–815 · Reverse (−) · CIGAR 4M · MAPQ 0"
+        let base = second + "\ntiny:813 · Read T · Reference C · Base quality unavailable"
+        try await viewer.expectPanel(name, base)
+        #expect(viewer.hasLabel("Read 2"))
+        try clickAlignment(start: 810, base: 812)
+        try clickAlignment(start: 810, base: 812, count: 2)
+        try await viewer.finishGesture()
+        try await viewer.expectPanel(name, base)
+        try clickAlignment(start: 810, base: 812, modifiers: .option)
+        try await viewer.finishGesture()
+        try await viewer.expectPanel(name, base)
+        try viewer.drag(from: 812, to: 814, in: viewer.stack)
+        try await viewer.finishGesture()
+        try await viewer.expectPanel(name, base)
+        try clickAlignment(start: 820, base: 820)
+        try await viewer.expectPanel("unknown-mate", "Primary · tiny:820–821 · Forward (+) · CIGAR 2M · MAPQ 60\ntiny:820 · Read sequence unavailable · Reference C")
+        await viewer.navigate("tiny:801-\(801 + width)")
+        try clickAlignment(start: 812, base: 813)
+        try await viewer.expectPanel(name, second)
+    }
+
+    @Test
+    func clickedAlignmentGetsItsReferenceBaseWhileTheViewportIsLoading() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let gate = RegionGate()
+        let session = ViewerSession(prefetch: .disabled, loadReferenceRegion: { bundle, interval in
+            if interval.start == 92 && interval.end == 129 { await gate.pause(92) }
+            return try await bundle.read(interval)
+        })
+        let viewer = try InspectionWindow(session: await files.openedSession(session: session))
+        defer { viewer.window.close() }
+        await session.openReference(try files.reference("reference.bref", fasta: inspectionReference("c")))
+        await viewer.navigate("tiny:91-128")
+        session.editInterval("tiny:92-129")
+        let loading = session.submitInterval()
+        await gate.waitFor(92)
+        try viewer.click(102, in: viewer.stack)
+        try await viewer.expectPanel("pair1", "Primary · tiny:101–110 · Forward (+) · CIGAR 10M · MAPQ 60\ntiny:102 · Read C · Reference c · Base quality 40")
+        await gate.release(92)
+        await loading?.value
+    }
+
+    @Test
+    func navigationDuringHeldClickDiscardsTheOldAlignmentHit() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try InspectionWindow(session: await files.openedSession())
+        defer { viewer.window.close() }
+        await viewer.navigate("tiny:91-128")
+        viewer.stack.mouseDown(with: try viewer.event(.leftMouseDown, position: 102))
+        await viewer.navigate("other_reference:191-228")
+        viewer.stack.mouseUp(with: try viewer.event(.leftMouseUp, position: 202))
+        try await viewer.finishGesture()
+        #expect(!viewer.hasLabel("Alignment"))
+    }
+
+    @Test(arguments: ["bai", "csi"])
     func coverageShowsCompleteDepthAboveScrolledAlignments(index: String) async throws {
         let files = try FixtureFiles()
         defer { files.remove() }
@@ -223,7 +369,7 @@ struct NativePileupInspectionTests {
         for (position, count) in [(100 as Int64, 80), (101, 40), (120, 400)] {
             for _ in 0..<count {
                 let id = UInt64(records.count)
-                records.append(Alignment(id: id, name: "scale-\(id)", readGroup: nil, cigar: "1M", isReverse: false,
+                records.append(Alignment(id: id, name: "scale-\(id)", readGroup: nil, cigar: "1M", flags: 0, mappingQuality: 60,
                     referenceStart: position, referenceEnd: position,
                     segments: [AlignmentSegment(kind: .aligned, start: position, end: position + 1, sequence: "A")]))
             }
@@ -546,9 +692,9 @@ struct NativePileupInspectionTests {
         try expectMarker(at: 120)
         #expect(!isOutside())
 
-        try viewer.click(102)
+        try viewer.click(102, in: viewer.stack)
         let firstClick = try #require((viewer.stack as? GenomicAlignmentView)?.pendingClick)
-        try viewer.click(102, count: 2)
+        try viewer.click(102, in: viewer.stack, count: 2)
         await firstClick.value
         try expectMarker(at: 272) // tiny:93-111, 32 points per base.
         try viewer.click(102, modifiers: .option)
@@ -618,8 +764,8 @@ struct NativePileupInspectionTests {
         try await viewer.expectPanel("tiny:300", "Base depth 5   A 1 (20%)   C 1 (20%)   G 1 (20%)   T 1 (20%)   Unresolved = 1 (20%)")
         let reference = try files.reference("counts.bref", fasta: inspectionReference("c"))
         await viewer.session.openReference(reference)
-        // A mismatch, another read body, and the empty pileup area reach the same base.
-        for y in [CGFloat(8), 26, 160] {
+        // The legend, plot, and baseline of the coverage track reach the same base.
+        for y in [CGFloat(1), 26, 52] {
             try viewer.click(299)
             try await viewer.expectPanel("tiny:299 · Reference c", "Base depth 0   A 0   C 0   G 0   T 0")
             try viewer.click(300, y: y)
@@ -704,11 +850,11 @@ struct NativePileupInspectionTests {
         let detail = "Base depth 1   A 0 (0%)   C 0 (0%)   G 0 (0%)   T 0 (0%)   Unresolved = 1 (100%)   Deletions 1   Reference skips 1"
         try await viewer.expectPanel(heading, detail)
         await viewer.navigate("tiny:1-\(width + 1)")
-        try viewer.click(100)
+        try viewer.click(100, in: viewer.stack, y: 17)
         try await viewer.finishGesture()
         try await viewer.expectPanel(heading, detail)
         await viewer.navigate("extra:1-4")
-        try viewer.click(1)
+        try viewer.click(1, in: viewer.stack)
         try await viewer.finishGesture()
         try await viewer.expectPanel(heading, detail)
         await viewer.navigate("tiny:80-130")
@@ -745,7 +891,7 @@ struct NativePileupInspectionTests {
         let viewer = try InspectionWindow(session: session)
         defer { viewer.window.close() }
         await viewer.navigate("tiny:1-4")
-        try viewer.click(2)
+        try viewer.click(2, in: viewer.stack)
         try await viewer.finishGesture()
         #expect(!viewer.visibleViews(in: viewer.workspace).contains { ($0 as? NSButton)?.title == "Close" })
     }
@@ -834,7 +980,7 @@ private struct InspectionWindow {
 
     func click(_ position: Int64, in view: NSView? = nil, y: CGFloat = 8, count: Int = 1, modifiers: NSEvent.ModifierFlags = []) throws {
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let track = view ?? stack
+            let track = try view ?? coverageTrack()
             let event = try event(type, position: position, in: track, y: y, count: count, modifiers: modifiers)
             if type == .leftMouseDown { track.mouseDown(with: event) } else { track.mouseUp(with: event) }
         }

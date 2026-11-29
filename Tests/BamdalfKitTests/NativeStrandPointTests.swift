@@ -16,7 +16,7 @@ struct NativeStrandPointTests {
         defer { window.close() }
         view.presentation.target = GenomicInterval(reference: "tiny", start: 1, end: 24)
         view.presentation.alignments = [Alignment(
-            id: 1, name: "clipped", readGroup: nil, cigar: "4S8M4S", isReverse: isReverse,
+            id: 1, name: "clipped", readGroup: nil, cigar: "4S8M4S", flags: isReverse ? 0x10 : 0, mappingQuality: 60,
             referenceStart: 9, referenceEnd: 16,
             segments: [
                 AlignmentSegment(kind: .softClip, start: 5, end: 9, sequence: missingSequence ? nil : "AAAA"),
