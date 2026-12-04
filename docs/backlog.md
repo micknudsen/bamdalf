@@ -1,6 +1,6 @@
 # Future functionality
 
-Updated 2026-11-29. The items below describe planned and deferred development.
+Updated 2026-12-04. The items below describe planned and deferred development.
 Their order does not imply priority or approval for implementation. Decision
 identifiers refer to the [first milestone design](design.md).
 
@@ -18,8 +18,12 @@ describes the single-position inspector delivered in v0.3.0, including event
 counts, the selected-column marker, and updates across source changes.
 
 The [coverage track and alignment inspection design](coverage-track-and-alignment-inspection-design.md)
-defines the next milestone. At base-level zoom the coverage track provides
+describes the features delivered in v0.4.0. At base-level zoom the coverage track provides
 access to exact depth. Clicking a displayed alignment inspects that record.
+
+The [single-position navigation design](single-position-navigation-design.md)
+was confirmed on 2026-12-04 and awaits implementation. Entering a contig
+and position centers the view. Clicking a coverage column opens depth inspection.
 
 ## Deferred features
 
@@ -40,7 +44,7 @@ access to exact depth. Clicking a displayed alignment inspects that record.
 
 ### Navigation and index handling
 
-- Gene-name search and location shorthand, including single-position and bare-reference-name entry. The first milestone requires an explicit start and end, with identical endpoints for one base (Q13).
+- Gene-name search and bare-reference-name entry remain deferred (Q13).
 - Browsing to an arbitrary BAM index file, including indexes stored outside the BAM's folder. Choosing among automatically discovered sibling indexes is already included in the first milestone (Q21/Q23).
 - Creating a BAM index from within the viewer. The first milestone requires an existing index and discovers it beside the BAM (Q21).
 
