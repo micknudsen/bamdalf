@@ -54,26 +54,43 @@ public struct GenomicInterval: Equatable, Sendable {
         return max(0, max(start - other.end, other.start - end))
     }
 
-    static func parse(_ input: String, references: [ReferenceSequence]) throws -> GenomicInterval {
+    static func centered(on position: Int64, span: Int64, in contig: ReferenceSequence) -> Self {
+        let width = min(contig.length, span)
+        let start = min(max(1, position - width / 2), contig.length - width + 1)
+        return Self(reference: contig.name, start: start, end: start + (width - 1))
+    }
+}
+
+enum IntervalEntry {
+    case interval(GenomicInterval)
+    case position(Int64, ReferenceSequence)
+
+    static func parse(_ input: String, references: [ReferenceSequence]) throws -> Self {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.contains(where: \.isWhitespace), let separator = text.lastIndex(of: ":") else {
-            throw IntervalValidationError("Use reference:start-end with no internal spaces.")
+            if parseCoordinate(text[...]) != nil {
+                throw IntervalValidationError("Include the contig name, for example chr1:\(text).")
+            }
+            throw IntervalValidationError("Use reference:position or reference:start-end with no internal spaces.")
         }
         let reference = String(text[..<separator])
         let range = text[text.index(after: separator)...].split(separator: "-", omittingEmptySubsequences: false)
-        guard range.count == 2, let start = parseCoordinate(range[0]), let end = parseCoordinate(range[1]) else {
+        let isPosition = range.count == 1
+        guard isPosition || range.count == 2, let start = parseCoordinate(range[0]),
+              let end = isPosition ? start : parseCoordinate(range[1]) else {
             throw IntervalValidationError("Use whole base coordinates, optional thousands commas, and a regular hyphen.")
         }
         guard let sequence = references.contig(named: reference) else {
             throw IntervalValidationError("Reference name must exactly match a contig in the selected file.", reference: reference)
         }
-        guard start >= 1 else { throw IntervalValidationError("Start must be at least 1.") }
+        guard start >= 1 else { throw IntervalValidationError("\(isPosition ? "Position" : "Start") must be at least 1.") }
         guard start <= end else { throw IntervalValidationError("Start must be at or before end.") }
         guard end <= sequence.length else {
-            throw IntervalValidationError("End must not exceed \(formatCoordinate(sequence.length)) for \(reference).",
+            throw IntervalValidationError("\(isPosition ? "Position" : "End") must not exceed \(formatCoordinate(sequence.length)) for \(reference).",
                                           reference: reference, length: sequence.length)
         }
-        return GenomicInterval(reference: reference, start: start, end: end)
+        if isPosition { return .position(start, sequence) }
+        return .interval(GenomicInterval(reference: reference, start: start, end: end))
     }
 }
 

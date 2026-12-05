@@ -76,7 +76,7 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
             message.centerYAnchor.constraint(equalTo: workspace.centerYAnchor),
         ])
         intervalField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        intervalField.placeholderString = "reference:start-end"
+        intervalField.placeholderString = "reference:position or reference:start-end"
         intervalField.setAccessibilityLabel("Genomic interval")
         intervalField.translatesAutoresizingMaskIntoConstraints = false
         workspace.addSubview(intervalField)

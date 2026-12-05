@@ -87,6 +87,8 @@ public final class ViewerSession {
     private var openingID = UUID()
     private var scrollGeneration: UInt64 = 0
     private var lastSuccessful: ViewerPresentation?
+    private var lastSuccessfulInspection: PileupInspection?
+    private var pendingPositionJump = false
     private var lastSuccessfulRecords: [Alignment] = []
     private var lastSuccessfulCoverage: GenomicInterval?
     private var sampling: AlignmentSampling
@@ -262,15 +264,20 @@ public final class ViewerSession {
     private func refreshReference() -> Task<Void, Never>? {
         let load = showSources(keepingInterval: true, keepingRows: bam != nil)
         // Refresh the selected coordinate after discarding the previous reference's visible bases.
-        switch inspection {
-        case .alignment(let selected): inspect(selected)
-        case .depth(let selected): inspect(selected.position)
-        case nil: break
-        }
+        refreshInspection(inspection)
         return load
     }
 
+    private func refreshInspection(_ selection: PileupInspection?) {
+        switch selection {
+        case .alignment(let selected): inspect(selected)
+        case .depth(let selected): inspect(selected.position)
+        case nil: closeInspection()
+        }
+    }
+
     private func showSources(keepingInterval: Bool, keepingRows: Bool) -> Task<Void, Never>? {
+        pendingPositionJump = false
         let prior = dragOrigin ?? presentation
         stopPreviewRead()
         failedPreviews.removeAll()
@@ -516,9 +523,7 @@ public final class ViewerSession {
         let position = min(1, max(0, fraction)) * Double(width)
         let offset = position >= Double(width - 1) ? width - 1 : Int64(position)
         let locus = target.start + offset
-        let start = min(max(1, locus - newWidth / 2), reference.length - newWidth + 1)
-        presentation.intervalText = GenomicInterval(reference: target.reference,
-                                                    start: start, end: start + (newWidth - 1)).formatted
+        presentation.intervalText = GenomicInterval.centered(on: locus, span: newWidth, in: reference).formatted
         return submitInterval(preservingPanContinuity: true, prefetchAfterLoad: true)
     }
 
@@ -687,14 +692,32 @@ public final class ViewerSession {
     private func submitInterval(preservingPanContinuity: Bool, prefetchAfterLoad: Bool) -> Task<Void, Never>? {
         guard presentation.intervalEntryAvailable else { return nil }
         do {
-            let target = try GenomicInterval.parse(presentation.intervalText, references: presentation.references)
+            let entry = try IntervalEntry.parse(presentation.intervalText, references: presentation.references)
+            let target: GenomicInterval
+            let isPosition: Bool
+            switch entry {
+            case .interval(let interval):
+                target = interval
+                isPosition = false
+            case .position(let position, let contig):
+                let hasCoverage = bam?.references.contig(named: contig.name) != nil
+                target = .centered(on: position, span: positionJumpSpan(hasCoverage: hasCoverage), in: contig)
+                isPosition = true
+            }
             if let restored = restoreDragOrigin(), target == restored.origin.target {
                 restored.completion?()
             }
             draftGeneration = nil
             presentation.intervalText = target.formatted
             presentation.intervalError = nil
-            if target == presentation.target { return regionalTask }
+            if target == presentation.target {
+                if isPosition {
+                    pendingPositionJump = presentation.isLoading
+                    if bam?.references.contig(named: target.reference) == nil { closeInspection() }
+                }
+                return regionalTask
+            }
+            pendingPositionJump = isPosition
             navigationGeneration = editorGeneration
             return loadTarget(target, preservingPanContinuity: preservingPanContinuity, prefetchAfterLoad: prefetchAfterLoad)
         } catch let error as IntervalValidationError {
@@ -703,6 +726,15 @@ public final class ViewerSession {
             presentation.intervalError = "Enter a valid reference:start-end interval."
         }
         return nil
+    }
+
+    private func positionJumpSpan(hasCoverage: Bool) -> Int64 {
+        if let current = presentation.target, let scale = current.referenceScale(in: viewportWidth),
+           hasCoverage || scale >= NucleotideCell.minimumLetterWidth {
+            return current.end - current.start + 1
+        }
+        let readableSpan = (viewportWidth / NucleotideCell.minimumLetterWidth).rounded(.down)
+        return max(1, Int64(exactly: readableSpan) ?? .max)
     }
 
     private func needsBAMRecords(for target: GenomicInterval) -> Bool {
@@ -731,6 +763,10 @@ public final class ViewerSession {
         let generation = navigationGeneration
         let initialScrollGeneration = scrollGeneration
         let hasAlignments = bam?.references.contig(named: target.reference) != nil
+        if !presentation.isLoading, let successful = lastSuccessful, successful.target == presentation.target {
+            lastSuccessfulInspection = inspection
+        }
+        if pendingPositionJump && !hasAlignments { closeInspection() }
         let suppressed = hasAlignments && target.end - target.start + 1 > alignmentVisibilityLimit
         let previous = presentation.target
         prefetchMotionOrigin = prefetchAfterLoad ? nil : previous
@@ -762,6 +798,7 @@ public final class ViewerSession {
         if suppressed { next.rowCount = 0 }
         presentation = next
         if !next.isLoading {
+            pendingPositionJump = false
             regionalTask = nil
             requiredReadID = nil
             lastSuccessfulRecords = available.records
@@ -878,6 +915,7 @@ public final class ViewerSession {
             }
             restoreSuccessfulView(for: error, generation: generation)
         }
+        pendingPositionJump = false
         presentation.isLoading = false
         regionalTask = nil
         return nil
@@ -968,6 +1006,7 @@ public final class ViewerSession {
 
     private func discardRecovery() {
         lastSuccessful = nil
+        lastSuccessfulInspection = nil
         lastSuccessfulCoverage = nil
         lastSuccessfulRecords = []
     }
@@ -984,7 +1023,6 @@ public final class ViewerSession {
         restored.message = lastSuccessful?.message ?? "Enter a genomic interval"
         restored.isLoading = false
         restored.isDownsampled = lastSuccessful?.isDownsampled ?? false
-        restored.sampledOutInspectionID = sampledOutInspection(in: restored, candidates: lastSuccessfulRecords)
         restored.isAlignmentSuppressed = lastSuccessful?.isAlignmentSuppressed ?? false
         if let coverage = lastSuccessfulCoverage {
             // Restoration already holds a complete result, even if intervening
@@ -998,6 +1036,8 @@ public final class ViewerSession {
         }
         restored.regionalError = RegionalLoadError(id: regionalRequestID, interval: error.interval, message: error.message)
         presentation = restored
+        if pendingPositionJump { refreshInspection(lastSuccessfulInspection) }
+        presentation.sampledOutInspectionID = sampledOutInspection(in: restored, candidates: lastSuccessfulRecords)
         trimOptional()
     }
 

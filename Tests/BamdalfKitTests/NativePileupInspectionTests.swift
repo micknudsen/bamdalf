@@ -1319,7 +1319,7 @@ struct NativePileupInspectionTests {
 }
 
 @MainActor
-private struct InspectionWindow {
+struct InspectionWindow {
     let session: ViewerSession
     let controller: ViewerWindowController
     let window: NSWindow
@@ -1364,17 +1364,29 @@ private struct InspectionWindow {
         try #require(!session.presentation.isOpening && window.attachedSheet == nil)
     }
 
-    func enterInterval(_ interval: String) async throws {
-        let field = try #require(workspace.subviews.compactMap { $0 as? NSTextField }.first { $0.isEditable })
+    var intervalField: NSTextField {
+        get throws { try #require(workspace.subviews.compactMap { $0 as? NSTextField }.first { $0.isEditable }) }
+    }
+
+    func typeInterval(_ text: String, submit: Bool = true) throws {
+        let field = try intervalField
         window.makeFirstResponder(field)
         let editor = try #require(field.currentEditor() as? NSTextView)
-        editor.insertText(interval, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
-        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        editor.insertText(text, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        if submit { editor.doCommand(by: #selector(NSResponder.insertNewline(_:))) }
+    }
+
+    func waitForRegion() async throws {
         let deadline = ContinuousClock.now + .seconds(4)
         while session.presentation.isLoading && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
         try #require(!session.presentation.isLoading)
+    }
+
+    func enterInterval(_ interval: String) async throws {
+        try typeInterval(interval)
+        try await waitForRegion()
         try #require(session.presentation.target?.formatted.replacingOccurrences(of: ",", with: "") == interval)
     }
 

@@ -5,7 +5,12 @@ A native macOS BAM alignment viewer for Apple Silicon, under development.
 Use **File → Open BAM…** to open a local, coordinate-sorted BAM. Bamdalf finds
 BAI and CSI indexes beside the BAM and asks you to choose if it finds several.
 Enter a genomic interval such as `chr1:10,001-10,500` using a contig name from
-your file. The viewer draws alignments with standard CIGAR geometry and full
+your file. To center the view on a base, enter a position such as
+`chr1:10,250` and press Return. The field shows the resulting interval.
+The jump keeps your zoom when the destination can show coverage, or readable
+letters with a reference alone. Otherwise it starts at readable nucleotide zoom.
+
+The viewer draws alignments with standard CIGAR geometry and full
 soft clips. Scroll vertically to see more reads. If a region fails to load,
 the viewer restores the previous successful view.
 

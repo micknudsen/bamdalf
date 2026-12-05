@@ -2,7 +2,7 @@
 
 Design confirmed 2026-12-04. Entering a position such as `chr1:123,456`
 centers the view on that base. Clicking the coverage track opens depth
-inspection. Implementation is pending.
+inspection.
 
 ## Q1. Open depth inspection by clicking the coverage track
 

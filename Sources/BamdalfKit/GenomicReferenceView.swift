@@ -3,6 +3,7 @@ import CoreText
 
 @MainActor
 enum NucleotideCell {
+    static let minimumLetterWidth = 8.0
     private static let green = NSColor(calibratedRed: 0.26, green: 0.65, blue: 0.38, alpha: 1)
     private static let blue = NSColor(calibratedRed: 0.20, green: 0.43, blue: 0.85, alpha: 1)
     private static let yellow = NSColor(calibratedRed: 0.95, green: 0.79, blue: 0.21, alpha: 1)
@@ -35,7 +36,7 @@ enum NucleotideCell {
         let (background, foreground) = palette(indeterminate ? nil : CanonicalBase(base))
         background.setFill()
         rect.fill()
-        guard rect.width >= 8, let context = NSGraphicsContext.current?.cgContext else { return }
+        guard rect.width >= minimumLetterWidth, let context = NSGraphicsContext.current?.cgContext else { return }
         let glyph: Glyph
         if let cached = glyphs[base] {
             glyph = cached

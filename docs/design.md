@@ -51,7 +51,7 @@ Validate the BAM header and selected index on opening and records as regions are
 
 ### Coordinates and formatting
 
-Use 1-based, inclusive endpoints in input and display: positions 100–200 cover 101 bases. Require the complete form `reference:start-end`; a single base uses identical endpoints, such as `chr1:100-100`. Match the BAM's `@SQ SN` reference names exactly and case-sensitively, without aliases (`1` and `chr1` are distinct).
+Use 1-based, inclusive endpoints in input and display. Positions 100–200 cover 101 bases. Enter an explicit range as `reference:start-end`, including `chr1:100-100` for a one-base view. Entering `chr1:100` centers the view on base 100 and displays the resulting full interval. Match the contig name exactly against the selected reference dictionary, or the BAM header when browsing a BAM alone. The destination contig determines the zoom and inspection behavior in the [single-position navigation design](single-position-navigation-design.md).
 
 Accept coordinate numbers with no commas or correctly grouped thousands commas. Trim whitespace surrounding the complete entry, but reject whitespace inside it. Accept only the regular hyphen (`-`, U+002D) between the numeric endpoints; do not convert other dash characters. Examples:
 
