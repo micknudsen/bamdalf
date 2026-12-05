@@ -87,6 +87,8 @@ public final class ViewerSession {
     private var openingID = UUID()
     private var scrollGeneration: UInt64 = 0
     private var lastSuccessful: ViewerPresentation?
+    private var lastSuccessfulInspection: (selection: PileupInspection, wasLoading: Bool)?
+    private var pendingPositionJump = false
     private var lastSuccessfulRecords: [Alignment] = []
     private var lastSuccessfulCoverage: GenomicInterval?
     private var sampling: AlignmentSampling
@@ -173,6 +175,7 @@ public final class ViewerSession {
         inspection = .alignment(selected)
         guard selected.reference == nil else { return }
         inspectionTask = Task {
+            defer { if !Task.isCancelled { inspectionTask = nil } }
             let bases = try? await loadReferenceRegion(bundle, point)
             guard !Task.isCancelled, selectedReference === bundle, let letter = bases?.first else { return }
             selected.reference = letter
@@ -193,6 +196,7 @@ public final class ViewerSession {
         inspection = .depth(selected)
         let reference = selectedReference
         inspectionTask = Task {
+            defer { if !Task.isCancelled { inspectionTask = nil } }
             var pointRead: [Alignment]?
             do {
                 if let reference, selected.reference == nil {
@@ -262,15 +266,20 @@ public final class ViewerSession {
     private func refreshReference() -> Task<Void, Never>? {
         let load = showSources(keepingInterval: true, keepingRows: bam != nil)
         // Refresh the selected coordinate after discarding the previous reference's visible bases.
-        switch inspection {
-        case .alignment(let selected): inspect(selected)
-        case .depth(let selected): inspect(selected.position)
-        case nil: break
-        }
+        refreshInspection(inspection)
         return load
     }
 
+    private func refreshInspection(_ selection: PileupInspection?) {
+        switch selection {
+        case .alignment(let selected): inspect(selected)
+        case .depth(let selected): inspect(selected.position)
+        case nil: closeInspection()
+        }
+    }
+
     private func showSources(keepingInterval: Bool, keepingRows: Bool) -> Task<Void, Never>? {
+        pendingPositionJump = false
         let prior = dragOrigin ?? presentation
         stopPreviewRead()
         failedPreviews.removeAll()
@@ -301,7 +310,7 @@ public final class ViewerSession {
             return target
         }
         if retainedTarget != nil, keepingRows, let previous = lastSuccessful?.target,
-           bam?.references.contig(named: previous.reference) != nil {
+           isBAMContig(previous.reference) {
             // These rows still belong to this BAM. Recovery reads any newly required bases.
             lastSuccessful?.referenceBases = nil
         } else {
@@ -516,9 +525,7 @@ public final class ViewerSession {
         let position = min(1, max(0, fraction)) * Double(width)
         let offset = position >= Double(width - 1) ? width - 1 : Int64(position)
         let locus = target.start + offset
-        let start = min(max(1, locus - newWidth / 2), reference.length - newWidth + 1)
-        presentation.intervalText = GenomicInterval(reference: target.reference,
-                                                    start: start, end: start + (newWidth - 1)).formatted
+        presentation.intervalText = GenomicInterval.centered(on: locus, span: newWidth, in: reference).formatted
         return submitInterval(preservingPanContinuity: true, prefetchAfterLoad: true)
     }
 
@@ -538,7 +545,7 @@ public final class ViewerSession {
 
     private var committedRequired: GenomicInterval? {
         let committed = dragOrigin ?? presentation
-        guard let target = committed.target, bam?.references.contig(named: target.reference) != nil,
+        guard let target = committed.target, isBAMContig(target.reference),
               needsBAMRecords(for: target) else { return nil }
         return requiredInterval(for: target, showingAlignments: !committed.isAlignmentSuppressed)
     }
@@ -687,14 +694,31 @@ public final class ViewerSession {
     private func submitInterval(preservingPanContinuity: Bool, prefetchAfterLoad: Bool) -> Task<Void, Never>? {
         guard presentation.intervalEntryAvailable else { return nil }
         do {
-            let target = try GenomicInterval.parse(presentation.intervalText, references: presentation.references)
+            let entry = try IntervalEntry.parse(presentation.intervalText, references: presentation.references)
+            let target: GenomicInterval
+            let isPosition: Bool
+            switch entry {
+            case .interval(let interval):
+                target = interval
+                isPosition = false
+            case .position(let position, let contig):
+                target = .centered(on: position, span: positionJumpSpan(on: contig), in: contig)
+                isPosition = true
+            }
             if let restored = restoreDragOrigin(), target == restored.origin.target {
                 restored.completion?()
             }
             draftGeneration = nil
             presentation.intervalText = target.formatted
             presentation.intervalError = nil
-            if target == presentation.target { return regionalTask }
+            if target == presentation.target {
+                if isPosition {
+                    pendingPositionJump = presentation.isLoading
+                    if !isBAMContig(target.reference) { closeInspection() }
+                }
+                return regionalTask
+            }
+            pendingPositionJump = isPosition
             navigationGeneration = editorGeneration
             return loadTarget(target, preservingPanContinuity: preservingPanContinuity, prefetchAfterLoad: prefetchAfterLoad)
         } catch let error as IntervalValidationError {
@@ -705,13 +729,26 @@ public final class ViewerSession {
         return nil
     }
 
+    private func isBAMContig(_ name: String) -> Bool {
+        bam?.references.contig(named: name) != nil
+    }
+
+    private func positionJumpSpan(on destination: ReferenceSequence) -> Int64 {
+        if let current = presentation.target, let scale = current.referenceScale(in: viewportWidth),
+           isBAMContig(destination.name) || scale >= NucleotideCell.minimumLetterWidth {
+            return current.end - current.start + 1
+        }
+        let readableSpan = (viewportWidth / NucleotideCell.minimumLetterWidth).rounded(.down)
+        return max(1, Int64(exactly: readableSpan) ?? .max)
+    }
+
     private func needsBAMRecords(for target: GenomicInterval) -> Bool {
         target.end - target.start + 1 <= alignmentVisibilityLimit || target.referenceScale(in: viewportWidth) != nil
     }
 
     private func coverage(for target: GenomicInterval, visible: GenomicInterval, records: @autoclosure () -> [Alignment]?) -> CoverageTrack? {
         guard target.referenceScale(in: viewportWidth) != nil,
-              bam?.references.contig(named: target.reference) != nil else { return nil }
+              isBAMContig(target.reference) else { return nil }
         guard let records = records() else { return .loading }
         return .ready(BaseDepths(in: visible, records: records))
     }
@@ -730,13 +767,17 @@ public final class ViewerSession {
         presentation.regionalError = nil
         let generation = navigationGeneration
         let initialScrollGeneration = scrollGeneration
-        let hasAlignments = bam?.references.contig(named: target.reference) != nil
-        let suppressed = hasAlignments && target.end - target.start + 1 > alignmentVisibilityLimit
+        let destinationInBAM = isBAMContig(target.reference)
+        if !presentation.isLoading, let successful = lastSuccessful, successful.target == presentation.target {
+            lastSuccessfulInspection = inspection.map { ($0, inspectionTask != nil) }
+        }
+        if pendingPositionJump && !destinationInBAM { closeInspection() }
+        let suppressed = destinationInBAM && target.end - target.start + 1 > alignmentVisibilityLimit
         let previous = presentation.target
         prefetchMotionOrigin = prefetchAfterLoad ? nil : previous
         let continuous = !suppressed && !presentation.isAlignmentSuppressed && previous?.hasSameReference(as: target) == true
             && (preservingPanContinuity || (previous!.start <= target.end && previous!.end >= target.start))
-        let queryBAM = hasAlignments && needsBAMRecords(for: target) ? bam : nil
+        let queryBAM = destinationInBAM && needsBAMRecords(for: target) ? bam : nil
         let required = requiredInterval(for: target, showingAlignments: !suppressed)
         if prefetch.maximumBytes > 0 {
             regionalData.trimOptional(keeping: queryBAM == nil ? nil : required, recovery: lastSuccessfulCoverage,
@@ -762,6 +803,7 @@ public final class ViewerSession {
         if suppressed { next.rowCount = 0 }
         presentation = next
         if !next.isLoading {
+            pendingPositionJump = false
             regionalTask = nil
             requiredReadID = nil
             lastSuccessfulRecords = available.records
@@ -878,6 +920,7 @@ public final class ViewerSession {
             }
             restoreSuccessfulView(for: error, generation: generation)
         }
+        pendingPositionJump = false
         presentation.isLoading = false
         regionalTask = nil
         return nil
@@ -968,6 +1011,7 @@ public final class ViewerSession {
 
     private func discardRecovery() {
         lastSuccessful = nil
+        lastSuccessfulInspection = nil
         lastSuccessfulCoverage = nil
         lastSuccessfulRecords = []
     }
@@ -984,7 +1028,6 @@ public final class ViewerSession {
         restored.message = lastSuccessful?.message ?? "Enter a genomic interval"
         restored.isLoading = false
         restored.isDownsampled = lastSuccessful?.isDownsampled ?? false
-        restored.sampledOutInspectionID = sampledOutInspection(in: restored, candidates: lastSuccessfulRecords)
         restored.isAlignmentSuppressed = lastSuccessful?.isAlignmentSuppressed ?? false
         if let coverage = lastSuccessfulCoverage {
             // Restoration already holds a complete result, even if intervening
@@ -998,7 +1041,21 @@ public final class ViewerSession {
         }
         restored.regionalError = RegionalLoadError(id: regionalRequestID, interval: error.interval, message: error.message)
         presentation = restored
+        if pendingPositionJump { restoreSuccessfulInspection() }
+        presentation.sampledOutInspectionID = sampledOutInspection(in: restored, candidates: lastSuccessfulRecords)
         trimOptional()
+    }
+
+    private func restoreSuccessfulInspection() {
+        guard let saved = lastSuccessfulInspection else { closeInspection(); return }
+        if saved.wasLoading || lastSuccessful?.sessionID != presentation.sessionID {
+            refreshInspection(saved.selection)
+        } else {
+            // Completed offscreen details may outlive their cached records or reference bases.
+            inspectionTask?.cancel()
+            inspectionTask = nil
+            inspection = saved.selection
+        }
     }
 
     public func dismissRegionalError(_ id: UUID) {

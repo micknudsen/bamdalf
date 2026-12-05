@@ -22,8 +22,8 @@ describes the features delivered in v0.4.0. At base-level zoom the coverage trac
 access to exact depth. Clicking a displayed alignment inspects that record.
 
 The [single-position navigation design](single-position-navigation-design.md)
-was confirmed on 2026-12-04 and awaits implementation. Entering a contig
-and position centers the view. Clicking a coverage column opens depth inspection.
+describes interval-field navigation to a base. Entering a contig and position
+centers the view at a zoom appropriate to that destination. Clicking a coverage column opens depth inspection.
 
 ## Deferred features
 

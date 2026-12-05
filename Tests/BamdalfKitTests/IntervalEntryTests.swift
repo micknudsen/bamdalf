@@ -75,7 +75,7 @@ struct IntervalEntryTests {
         "Tiny:1-10", "chr1:1-10", "tiny:0-10", "tiny:11-10", "tiny:1-2001",
         "other_reference:1-801", "tiny:1,00-2,000", "tiny:1-20,00", "tiny:1-1,000,",
         "tiny: 1-10", "tiny:1 -10", "tiny:1-1 0", "ti ny:1-10", "tiny:1–10", "tiny:1—10",
-        "tiny:1", "tiny", "tiny:-1-10", "tiny:1--10", "tiny:1-10-", "tiny:+1-10",
+        "tiny:", "tiny", "tiny:-1-10", "tiny:1--10", "tiny:1-10-", "tiny:+1-10",
         "tiny:1.0-10", "tiny:１-10", "tiny:1-9223372036854775808", ""
     ])
     @MainActor
