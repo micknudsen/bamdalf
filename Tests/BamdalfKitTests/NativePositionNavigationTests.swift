@@ -46,6 +46,47 @@ struct NativePositionNavigationTests {
         try await viewer.expectPanel("other_reference:201 · Reference G", detail)
     }
 
+    @Test(arguments: [false, true])
+    func failedReferenceOnlyJumpRestoresCompletedOffscreenDetails(inspectAlignment: Bool) async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let reference = try files.reference("extra.bref", fasta: ">tiny\n" + String(repeating: "A", count: 2000)
+            + "\n>other_reference\n" + String(repeating: "G", count: 800) + "\n>extra\nACGT")
+        let session = ViewerSession(prefetch: .disabled, loadReferenceRegion: { bundle, region in
+            if region.reference == "extra" || region.start == region.end {
+                throw RegionalLoadError(interval: region, message: "Reference read failed")
+            }
+            return try await bundle.read(region)
+        })
+        let viewer = try InspectionWindow(session: await files.openedSession(session: session))
+        defer {
+            if let sheet = viewer.window.attachedSheet { viewer.window.endSheet(sheet) }
+            viewer.window.close()
+        }
+        await session.openReference(reference)
+        try await viewer.enterInterval("tiny:91-128")
+        let heading: String
+        let detail: String
+        if inspectAlignment {
+            try viewer.click(102, in: viewer.stack)
+            heading = "pair1"
+            detail = "Primary · tiny:101–110 · Forward (+) · CIGAR 10M · MAPQ 60\ntiny:102 · Read C · Reference A · Base quality 40"
+        } else {
+            try viewer.click(101)
+            heading = "tiny:101 · Reference A"
+            detail = "Base depth 1   A 1 (100%)   C 0 (0%)   G 0 (0%)   T 0 (0%)"
+        }
+        try await viewer.expectPanel(heading, detail)
+        try await viewer.expectJump("other_reference:201", displays: "other_reference:182-219")
+        try viewer.typeInterval("extra:2")
+        try #require(!viewer.panelIsOpen)
+        try await viewer.waitForRegion()
+        #expect(viewer.window.attachedSheet != nil)
+        #expect(try viewer.intervalField.stringValue == "other_reference:182-219")
+        try await viewer.expectPanel(heading, detail)
+        #expect(viewer.hasLabel("outside current view"))
+    }
+
     enum InitialPanel: CaseIterable { case closed, depth, alignment }
 
     @Test(arguments: InitialPanel.allCases)
