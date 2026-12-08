@@ -18,6 +18,11 @@ single position preserves the current zoom. For example, a 200-base view
 still spans 200 bases after navigating to another position on a contig
 long enough to show that span.
 
+Clarified 2026-12-07 for the wider coverage design. In Q2, Q3 and Q15,
+coverage at individual-base resolution allows the jump to preserve zoom.
+From the coverage overview, entering one position on a BAM contig uses the
+readable zoom in Q3. [Wider coverage Q9](wider-coverage-design.md#q9-single-position-navigation-from-the-overview)
+
 ## Q3. Start at readable nucleotide zoom from an empty or wide view
 
 Accepted 2026-12-02. When a BAM is open and there is no current interval,
