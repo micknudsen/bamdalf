@@ -68,6 +68,21 @@ def region_records(bam, reference_id, start, end):
                     yield (*key, cigar, record[begin:begin + (sequence_length + 1) // 2])
 
 
+def base_depths(bam, start, width):
+    """Count aligned query bases from the independent BAM decoder for the destination."""
+    references, _ = reference_dictionary(bam)
+    depths = [0] * width
+    for _, pos, _, cigar, _ in region_records(bam, list(references).index("chr20"), start, start + width - 1):
+        for encoded in cigar:
+            op, length = encoded & 15, encoded >> 4
+            if op in (0, 7, 8):  # M, =, X carry aligned query bases.
+                for coordinate in range(max(pos, start), min(pos + length, start + width)):
+                    depths[coordinate - start] += 1
+            if op in (0, 2, 3, 7, 8):
+                pos += length
+    return depths
+
+
 def comparisons(start, reference, cigar, packed, pos):
     """Yield one-based coordinates and read bases, plus distance to segment ends."""
     query = 0

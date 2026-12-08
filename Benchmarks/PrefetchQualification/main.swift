@@ -52,6 +52,8 @@ struct PrefetchQualification {
         let expected_queried_records: Int?
         let expected_continuity: Bool?
         let expected_depths: [Int]?
+        let pan_track_width: Double?
+        let expected_overview: BarProfile?
         let expected_scroll_change: Bool?
         let expected_selection_of: String?
         let capture: Bool?
@@ -460,92 +462,137 @@ struct PrefetchQualification {
         }
     }
 
-    /// Observes both milestones on one configured toolbar pan, including the
-    /// frame where movement and completed coverage are already visible together.
+    /// Means from the independent BAM decoder, including offscreen group members.
+    struct BarProfile: Decodable {
+        let group_start: Int64
+        let group_size: Int
+        let means: [Double]
+        let scale_label: String
+    }
+
+    /// Measures the first changed ruler and, when visible, complete coverage from the same action.
     @MainActor
     struct CoveragePan {
         let track: NSView
-        let surface: Surface
-        let priorTicks: [String]
-        let expectedLabel: String
-        let expectedDepths: [Int]
-        let maximum: Int
+        let surface: Surface?
+        let destination: GenomicInterval
+        let profile: BarProfile?
+        let maximum: Double
 
-        init(workspace: Workspace, depths: [Int]) throws {
-            guard let interval = workspace.session.presentation.target,
-                  let track = workspace.content.subviews.first(where: { $0.accessibilityLabel() == "Coverage" }),
-                  !track.isHidden, track.bounds.height > 0,
-                  let label = track.accessibilityValue() as? String, label.hasSuffix("×") else {
-                throw Failure("Pan must begin with visible, completed coverage")
+        init?(workspace: Workspace, step: Step) throws {
+            guard step.expected_depths != nil || step.pan_track_width != nil else { return nil }
+            guard step.action == "pan_right", let initial = workspace.session.presentation.target,
+                  let track = workspace.content.subviews.first(where: { $0.accessibilityLabel() == "Coverage" }) else {
+                throw Failure("Expected a native pan with a starting interval and coverage track")
             }
             self.track = track
-            surface = try Surface(size: track.bounds.size, scale: workspace.window.backingScaleFactor)
-            priorTicks = Self.ticks(in: workspace.ruler.subviews)
-            guard depths.count == Int(interval.end - interval.start + 1),
-                  let peak = depths.max(), peak > 0, depths.allSatisfy({ $0 >= 0 }) else {
-                throw Failure("Invalid expected depth profile for coverage-visible pan")
+            let span = initial.end - initial.start + 1
+            destination = GenomicInterval(reference: initial.reference, start: initial.start + span / 2,
+                                          end: initial.end + span / 2)
+            if let width = step.pan_track_width {
+                guard workspace.ruler.bounds.width == width, workspace.renderer.visibleRect.width == width else {
+                    throw Failure("Unexpected native track width")
+                }
             }
-            expectedDepths = depths
-            maximum = peak
-            expectedLabel = "\(peak)×"
+            if let depths = step.expected_depths, let peak = depths.max(), depths.count == Int(span) {
+                profile = BarProfile(group_start: destination.start, group_size: 1,
+                                     means: depths.map(Double.init), scale_label: "\(peak)×")
+            } else if step.expected_depths != nil {
+                throw Failure("Invalid expected exact coverage")
+            } else {
+                profile = step.expected_overview
+            }
+            guard Self.ticks(workspace).contains(initial.formatted) else {
+                throw Failure("Starting ruler did not draw the initial interval")
+            }
+            if let profile {
+                let first = profile.group_start, size = Int64(profile.group_size)
+                let end = first + Int64(profile.means.count) * size - 1
+                guard size > 0, first <= destination.start, first + size > destination.start,
+                      end >= destination.end, end - size < destination.end,
+                      profile.means.allSatisfy({ $0.isFinite && $0 >= 0 }), let peak = profile.means.max(), peak > 0,
+                      !track.isHidden, track.bounds.width == workspace.ruler.bounds.width,
+                      let label = track.accessibilityValue() as? String, label.hasSuffix("×") else {
+                    throw Failure("Expected full group means and visible, completed starting coverage")
+                }
+                maximum = peak
+                surface = try Surface(size: track.bounds.size, scale: workspace.window.backingScaleFactor)
+                if step.pan_track_width != nil {
+                    surface?.draw(track, window: workspace.window, rect: track.bounds)
+                }
+            } else {
+                guard track.isHidden else { throw Failure("Expected hidden baseline coverage") }
+                maximum = 0
+                surface = nil
+            }
         }
 
-        private static func ticks(in views: [NSView]) -> [String] {
-            views.compactMap { ($0 as? NSTextField)?.stringValue }
+        private static func ticks(_ workspace: Workspace) -> [String] {
+            workspace.ruler.subviews.compactMap { ($0 as? NSTextField)?.stringValue }
         }
 
-        // Check the measured frame after both endpoints, including every
-        // newly exposed column. The transition pixel can be antialiased.
+        // Check the timed bitmap after both timestamps. Each tested pixel is
+        // inside its (possibly clipped) bar; allow one pixel at the vertical transition.
         func verifyDrawing() throws {
+            guard let surface, let profile else { return }
             let bitmap = surface.bitmap
-            let scale = surface.scale
-            let legendHeight = Int(14 * scale)
+            let legendHeight = Int(14 * surface.scale)
             guard let background = bitmap.colorAt(x: bitmap.pixelsWide - 1, y: 0) else {
                 throw Failure("Missing native coverage bitmap")
             }
             let hasLegend = (0..<legendHeight).contains { y in
-                (0..<Int(60 * scale)).contains { x in bitmap.colorAt(x: x, y: y) != background }
+                (0..<Int(60 * surface.scale)).contains { x in bitmap.colorAt(x: x, y: y) != background }
             }
             guard hasLegend else { throw Failure("Completed frame lacks its scale legend") }
-            let columnWidth = Double(bitmap.pixelsWide) / Double(expectedDepths.count)
-            guard columnWidth >= 2 else { throw Failure("Need an interior device pixel for every coverage bar") }
+            let pixelWidth = Double(bitmap.pixelsWide) / Double(destination.end - destination.start + 1)
             let plotHeight = Double(bitmap.pixelsHigh - legendHeight)
-            for (index, depth) in expectedDepths.enumerated() {
-                let x = Int((Double(index) + 0.5) * columnWidth)
-                let top = Double(bitmap.pixelsHigh) - plotHeight * Double(depth) / Double(maximum)
+            for (index, mean) in profile.means.enumerated() {
+                let offset = Int(profile.group_start - destination.start) + index * profile.group_size
+                let left = max(0, Double(offset) * pixelWidth)
+                let right = min(Double(bitmap.pixelsWide), Double(offset + profile.group_size) * pixelWidth)
+                let x = Int((left + right) / 2)
+                guard left <= Double(x), Double(x + 1) <= right + 1e-8 else {
+                    throw Failure("No interior device pixel in bar \(index)")
+                }
+                let top = Double(bitmap.pixelsHigh) - plotHeight * mean / maximum
                 for y in legendHeight..<bitmap.pixelsHigh {
                     let distance = Double(y) + 0.5 - top
                     if abs(distance) <= 1 { continue }
                     let hasBar = bitmap.colorAt(x: x, y: y) != background
                     guard hasBar == (distance > 0) else {
-                        throw Failure("Incorrect coverage bar at offset \(index), pixel \(y), decoded depth \(depth)")
+                        throw Failure("Incorrect coverage bar \(index), pixel \(x),\(y), expected mean \(mean)")
                     }
                 }
             }
         }
 
-        func observe(_ workspace: Workspace, since start: Double) async throws -> (movement: Double, coverage: Double) {
+        func observe(_ workspace: Workspace, since start: Double) async throws -> (movement: Double, coverage: Double?) {
             func drawFrame() -> Double {
                 workspace.draw()
-                surface.draw(track, window: workspace.window, rect: track.bounds)
+                surface?.draw(track, window: workspace.window, rect: track.bounds)
                 return (wallSeconds() - start) * 1000
             }
             let movement = drawFrame()
-            let firstFrameLabels = workspace.ruler.subviews
-            var coverage = movement
+            guard Self.ticks(workspace).contains(destination.formatted) else {
+                throw Failure("First moved frame lacks destination ruler \(destination.formatted)")
+            }
+            guard let profile else {
+                guard track.isHidden else { throw Failure("Baseline pan displayed coverage") }
+                return (movement, nil)
+            }
+            var complete = movement
             if track.accessibilityValue() as? String == "Loading coverage…" {
                 repeat {
                     guard wallSeconds() - start < 30 else { throw Failure("Timed out waiting for coverage") }
                     try await Task.sleep(for: .milliseconds(1))
                 } while track.accessibilityValue() as? String == "Loading coverage…"
-                coverage = drawFrame()
+                complete = drawFrame()
             }
-            let ticks = Self.ticks(in: firstFrameLabels)
-            guard !ticks.isEmpty, ticks != priorTicks else { throw Failure("Pan did not draw a changed genomic ruler") }
-            guard track.accessibilityValue() as? String == expectedLabel else {
-                throw Failure("Unexpected coverage scale after pan; expected \(expectedLabel)")
+            guard !track.isHidden, track.accessibilityValue() as? String == profile.scale_label,
+                  Self.ticks(workspace).contains(destination.formatted) else {
+                throw Failure("Expected destination coverage scale \(profile.scale_label)")
             }
-            return (movement, coverage)
+            return (movement, complete)
         }
     }
 
@@ -792,7 +839,7 @@ struct PrefetchQualification {
         let before = workspace.session.presentation
         let queryBefore = await workspace.queries.snapshot()
         if step.action == "required_failure" { await workspace.queries.armRequiredFailure() }
-        let coveragePan = try step.expected_depths.map { try CoveragePan(workspace: workspace, depths: $0) }
+        let coveragePan = try CoveragePan(workspace: workspace, step: step)
         let start = wallSeconds()
         try workspace.action(step)
         let pan = try await coveragePan?.observe(workspace, since: start)
@@ -909,8 +956,10 @@ struct PrefetchQualification {
         ]
         if let pan {
             row["first_movement_ms"] = pan.movement
-            row["complete_coverage_ms"] = pan.coverage
-            row["coverage_scale"] = coveragePan?.expectedLabel
+            if let complete = pan.coverage {
+                row["complete_coverage_ms"] = complete
+                row["coverage_scale"] = coveragePan?.profile?.scale_label
+            }
         }
         var target = step.target_ms
         if queryCount == 0, let queryFreeTarget = step.query_free_target_ms { target = min(target ?? queryFreeTarget, queryFreeTarget) }

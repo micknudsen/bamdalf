@@ -175,6 +175,8 @@ native timings would inform any numerical release target.
 [Coverage pan protocol](performance/coverage-pan-2026-11-29.md#same-pan-timings)
 · [Component measurements](research/coverage-zoom-bamdalf-igv-2026-12-05.md#regional-bam-reads-and-depth-calculation-measured-on-2026-12-05)
 
+The [2026-12-08 native pan measurements](performance/overview-pan-2026-12-08.md) record all 160 observations, the two viewer revisions and the independent checks of the completed chart.
+
 ## Q15. Label the overview scale as a mean
 
 Rejected 2026-12-08. The proposed prefix **Max mean depth** was declined.
