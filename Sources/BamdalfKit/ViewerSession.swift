@@ -80,8 +80,17 @@ public final class ViewerSession {
     private var viewportWidth = 0.0
     private let loadReferenceRegion: @Sendable (ReferenceBundle, GenomicInterval) async throws -> Data
     private var bam: BAMFile?
+    private var groupReader: BAMFile?
     private(set) var inspection: PileupInspection? {
         didSet { onPresentationChange?() }
+    }
+    var displayedInspection: PileupInspection? {
+        // A failed independent read still has a source of data while the viewport
+        // is reading these bases. A failed or superseded viewport updates this state.
+        guard case .group(let group) = inspection, case .unavailable = group.status,
+              (dragOrigin ?? presentation).isLoading, let required = committedRequired,
+              regionalData.missingCoverage(for: group.interval).allSatisfy({ $0.subtracting(required).isEmpty }) else { return inspection }
+        return .group(CoverageGroupInspection(interval: group.interval))
     }
     private(set) var inspectionTask: Task<Void, Never>?
     private var openingID = UUID()
@@ -189,10 +198,46 @@ public final class ViewerSession {
         return region.bases[Int(point.start - region.interval.start)]
     }
 
-    func inspect(_ group: MeasuredCoverageGroup) {
+    func inspect(_ group: CoverageGroupInspection) {
         inspectionTask?.cancel()
         inspectionTask = nil
+        guard case .loading = group.status, let bam else {
+            inspection = .group(group)
+            return
+        }
+        let interval = group.interval
+        let available = regionalData.available(for: interval)
+        if available.missing.isEmpty {
+            inspection = .group(group.measured(with: available.records))
+            return
+        }
         inspection = .group(group)
+        inspectionTask = Task {
+            defer { if !Task.isCancelled { inspectionTask = nil } }
+            do {
+                let reader = try await readerForGroupInspection(in: bam)
+                let records = try await loadRegion(reader, interval)
+                guard !Task.isCancelled, self.bam === bam else { return }
+                let eligible = RegionalData.eligible(records, for: interval)
+                inspection = .group(group.measured(with: eligible))
+                admit(eligible, for: interval)
+                refreshLoadingCoverage()
+            } catch {
+                guard !Task.isCancelled, self.bam === bam else { return }
+                inspection = .group(CoverageGroupInspection(interval: interval, status: .unavailable))
+            }
+        }
+    }
+
+    /// The viewport can occupy its BAM handle for an entire indexed query.
+    private func readerForGroupInspection(in source: BAMFile) async throws -> BAMFile {
+        try Task.checkCancellation()
+        if let groupReader { return groupReader }
+        let reader = await source.inspectionReader()
+        try Task.checkCancellation()
+        guard bam === source else { throw CancellationError() }
+        groupReader = reader
+        return reader
     }
 
     func inspect(_ position: GenomicInterval) {
@@ -579,17 +624,30 @@ public final class ViewerSession {
     }
 
     private func refreshInspection(afterReading interval: GenomicInterval) {
-        guard case .depth(var selected) = inspection else { return }
-        if case .ready = selected.status { return }
-        guard selectedReference == nil || selected.reference != nil,
-              let query = inspectionQuery(at: selected.position), interval.distance(to: query) == 0 else { return }
-        let available = regionalData.available(for: query)
-        guard available.missing.isEmpty else { return }
-        // The region supplied the exact counts before the independent point read.
+        func completeRecords(for query: GenomicInterval) -> [Alignment]? {
+            guard interval.distance(to: query) == 0 else { return nil }
+            let available = regionalData.available(for: query)
+            return available.missing.isEmpty ? available.records : nil
+        }
+
+        let measured: PileupInspection
+        switch inspection {
+        case .group(let group):
+            if case .ready = group.status { return }
+            guard let records = completeRecords(for: group.interval) else { return }
+            measured = .group(group.measured(with: records))
+        case .depth(var selected):
+            if case .ready = selected.status { return }
+            guard selectedReference == nil || selected.reference != nil,
+                  let query = inspectionQuery(at: selected.position), let records = completeRecords(for: query) else { return }
+            selected.status = .ready(BaseCounts(records: records, position: query.start, reference: selected.reference))
+            measured = .depth(selected)
+        default: return
+        }
+        // The region supplied the measurement before the independent inspection read.
         inspectionTask?.cancel()
         inspectionTask = nil
-        selected.status = .ready(BaseCounts(records: available.records, position: query.start, reference: selected.reference))
-        inspection = .depth(selected)
+        inspection = measured
     }
 
     private var previewRequired: GenomicInterval? {
@@ -1181,6 +1239,7 @@ public final class ViewerSession {
             stoppedPrefetch = false
             closeInspection()
             bam = file
+            groupReader = nil
             sampling.seed = samplingSeed()
             regionalData = RegionalData(historicalLimit: prefetch.maximumBytes == 0 ? 8 : nil)
             await showSources(keepingInterval: selectedReference != nil, keepingRows: false)?.value

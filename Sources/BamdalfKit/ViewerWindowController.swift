@@ -433,7 +433,7 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         ruler.isHidden = presentation.target == nil
         alignmentScroll.isHidden = presentation.target == nil
         alignmentScroll.hasVerticalScroller = presentation.bamURL != nil
-        inspector.show(session.inspection)
+        inspector.show(session.displayedInspection)
         if closedBottom.isActive != (session.inspection == nil) {
             closedBottom.isActive = false
             openBottom.isActive = session.inspection != nil

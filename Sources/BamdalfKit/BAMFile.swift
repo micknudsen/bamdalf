@@ -43,6 +43,13 @@ public actor BAMFile {
         try await Task.detached { try BAMFile(url, indexURL: indexURL) }.value
     }
 
+    /// Reuse the open reader if either path no longer identifies its original file.
+    nonisolated func inspectionReader() async -> BAMFile {
+        guard let reader = try? await Self.open(url, indexURL: indexURL),
+              bamdalf_bam_same_source(handle.pointer, reader.handle.pointer) != 0 else { return self }
+        return reader
+    }
+
     public func alignments(in interval: GenomicInterval, budget: RegionalQueryBudget? = nil) throws -> [Alignment] {
         try Task.checkCancellation()
         guard let referenceLength = references.contig(named: interval.reference)?.length,

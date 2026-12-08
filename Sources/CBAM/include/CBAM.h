@@ -7,6 +7,7 @@ typedef struct bamdalf_bam bamdalf_bam;
 bamdalf_bam *bamdalf_bam_open(const char *bam_path, const char *index_path,
                              char *error, size_t error_capacity, int *index_failed);
 void bamdalf_bam_close(bamdalf_bam *bam);
+int bamdalf_bam_same_source(const bamdalf_bam *first, const bamdalf_bam *second);
 int bamdalf_reference_count(const bamdalf_bam *bam);
 const char *bamdalf_reference_name(const bamdalf_bam *bam, int reference);
 int64_t bamdalf_reference_length(const bamdalf_bam *bam, int reference);
