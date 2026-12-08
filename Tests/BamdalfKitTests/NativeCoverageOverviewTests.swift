@@ -188,6 +188,46 @@ struct NativeCoverageOverviewTests {
         try await viewer.expectPanel("tiny:16,999-17,001", "Coverage unavailable")
     }
 
+    @Test(arguments: [false, true])
+    func replacingSourceFilesCannotChangeTheSelectedGroupInTheOpenBAM(indexOnly: Bool) async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let bam = files.directory.appendingPathComponent("source.bam")
+        let index = bam.appendingPathExtension("bai")
+        func install(_ name: String) throws {
+            for (url, suffix) in [(bam, ".bam"), (index, ".bam.bai")] {
+                try Data(contentsOf: files.sources.appendingPathComponent(name + suffix)).write(to: url, options: .atomic)
+            }
+        }
+        try install("inspection")
+        let gate = RegionGate()
+        let session = ViewerSession(prefetch: .disabled, loadRegion: { file, interval in
+            if interval.start <= 1_000 && interval.end >= 1_000 { _ = await gate.pauseIfArmed(1_000) }
+            return try await file.alignments(in: interval)
+        })
+        await session.openBAM(bam)
+        let viewer = try InspectionWindow(session: session)
+        defer { viewer.window.close() }
+        await gate.arm(1_000)
+        try viewer.typeInterval("tiny:101-1700")
+        try await gate.waitUntilPaused(1_000)
+        if indexOnly {
+            // A valid BAI with the same two references but no indexed chunks.
+            let emptyIndex = Data([66, 65, 73, 1, 2, 0, 0, 0] + Array(repeating: 0, count: 16))
+            try emptyIndex.write(to: index, options: .atomic)
+        } else {
+            try install("opening")
+        }
+        let track = try viewer.coverageTrack()
+        try viewer.click(101, in: track)
+        // The original gives 100/3. The replacement pair gives 2/3 and the empty index gives zero.
+        try await viewer.expectPanel("tiny:100-102", "Mean depth 33.33×")
+        #expect(track.accessibilityValue() as? String == "Loading coverage…")
+        await gate.release(1_000)
+        try await viewer.waitForRegion()
+        #expect(track.accessibilityValue() as? String == "33.33×")
+    }
+
     @Test(arguments: ["bai", "csi"])
     func measuredColumnsInspectFullGroupsBeforeDisplaySampling(index: String) async throws {
         let files = try FixtureFiles()

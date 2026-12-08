@@ -233,7 +233,7 @@ public final class ViewerSession {
     private func readerForGroupInspection(in source: BAMFile) async throws -> BAMFile {
         try Task.checkCancellation()
         if let groupReader { return groupReader }
-        let reader = try await BAMFile.open(source.url, indexURL: source.indexURL)
+        let reader = await source.inspectionReader()
         try Task.checkCancellation()
         guard bam === source else { throw CancellationError() }
         groupReader = reader

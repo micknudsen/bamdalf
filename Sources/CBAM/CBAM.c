@@ -2,11 +2,16 @@
 #include <htslib/sam.h>
 #include <htslib/bgzf.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 struct bamdalf_bam {
+    int bam_fd;
+    int index_fd;
     samFile *file;
     sam_hdr_t *header;
     hts_idx_t *index;
@@ -24,7 +29,17 @@ void bamdalf_bam_close(bamdalf_bam *bam) {
     hts_idx_destroy(bam->index);
     sam_hdr_destroy(bam->header);
     if (bam->file) sam_close(bam->file);
+    if (bam->bam_fd >= 0) close(bam->bam_fd);
+    if (bam->index_fd >= 0) close(bam->index_fd);
     free(bam);
+}
+
+// Opening through this descriptor keeps HTSlib and identity checks on the
+// same file even if a producer atomically replaces its pathname.
+static int pin_path(const char *path, char descriptor_path[32]) {
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) snprintf(descriptor_path, 32, "/dev/fd/%d", fd);
+    return fd;
 }
 
 bamdalf_bam *bamdalf_bam_open(const char *bam_path, const char *index_path,
@@ -35,8 +50,13 @@ bamdalf_bam *bamdalf_bam_open(const char *bam_path, const char *index_path,
         describe_error(error, capacity, "Could not allocate BAM reader", ENOMEM);
         return NULL;
     }
-    errno = 0;
-    result->file = sam_open(bam_path, "rb");
+    result->index_fd = -1;
+    char descriptor_path[32];
+    result->bam_fd = pin_path(bam_path, descriptor_path);
+    if (result->bam_fd >= 0) {
+        errno = 0;
+        result->file = sam_open(descriptor_path, "rb");
+    }
     if (!result->file) {
         describe_error(error, capacity, "Could not open BAM", errno);
         goto failed;
@@ -52,9 +72,12 @@ bamdalf_bam *bamdalf_bam_open(const char *bam_path, const char *index_path,
         goto failed;
     }
     *index_failed = 1;
-    errno = 0;
-    /* Explicit fnidx avoids HTSlib's automatic filename search and fallback. */
-    result->index = sam_index_load3(result->file, bam_path, index_path, 0);
+    result->index_fd = pin_path(index_path, descriptor_path);
+    if (result->index_fd >= 0) {
+        errno = 0;
+        /* Explicit fnidx avoids HTSlib's automatic filename search and fallback. */
+        result->index = sam_index_load3(result->file, bam_path, descriptor_path, 0);
+    }
     if (!result->index) {
         describe_error(error, capacity, "Could not load the selected BAM index", errno);
         goto failed;
@@ -68,6 +91,16 @@ bamdalf_bam *bamdalf_bam_open(const char *bam_path, const char *index_path,
 failed:
     bamdalf_bam_close(result);
     return NULL;
+}
+
+static int same_file(int first, int second) {
+    struct stat a, b;
+    return fstat(first, &a) == 0 && fstat(second, &b) == 0 &&
+           a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+}
+
+int bamdalf_bam_same_source(const bamdalf_bam *first, const bamdalf_bam *second) {
+    return same_file(first->bam_fd, second->bam_fd) && same_file(first->index_fd, second->index_fd);
 }
 
 int bamdalf_reference_count(const bamdalf_bam *bam) { return sam_hdr_nref(bam->header); }
