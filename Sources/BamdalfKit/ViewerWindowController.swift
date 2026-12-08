@@ -214,6 +214,7 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         inspector.closeButton.target = self
         inspector.closeButton.action = #selector(closeInspection)
         coverage.inspect = { [weak session] in session?.inspect($0) }
+        coverage.inspectGroup = { [weak session] in session?.inspect($0) }
         alignmentStack.inspect = { [weak session] in session?.inspect($0) }
         for track in [alignmentStack, coverage] as [GenomicTrackView] {
             track.canNavigate = { [weak self] in
@@ -381,7 +382,13 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         isRendering = true
         defer { isRendering = false }
         var presentation = session.presentation
-        presentation.inspectedColumn = InspectedColumn(session.inspection?.depthPosition, in: presentation)
+        let coverageSpan = InspectedSpan(session.inspection?.coverageInterval, in: presentation)
+        if case .group = session.inspection {
+            coverage.inspectedGroup = coverageSpan
+        } else {
+            coverage.inspectedGroup = nil
+            presentation.inspectedColumn = coverageSpan
+        }
         if isScrolling {
             alignmentStack.updateScrollOffset(presentation.verticalOffset)
             if alignmentStack.selection != nil { inspector.showVisibilityNote(alignmentStack.selectionVisibilityNote) }
@@ -445,8 +452,8 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         alignmentStack.presentation = presentation
         alignmentScroll.contentView.scroll(to: NSPoint(x: 0, y: CGFloat(presentation.verticalOffset)))
         alignmentScroll.reflectScrolledClipView(alignmentScroll.contentView)
-        if case .depth = session.inspection {
-            inspector.showVisibilityNote(presentation.inspectedColumn == nil ? "outside current view" : nil)
+        if session.inspection?.coverageInterval != nil {
+            inspector.showVisibilityNote(coverageSpan == nil ? "outside current view" : nil)
         } else {
             inspector.showVisibilityNote(alignmentStack.selectionVisibilityNote)
         }

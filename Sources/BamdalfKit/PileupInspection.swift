@@ -154,10 +154,14 @@ struct AlignmentInspection {
 
 enum PileupInspection {
     case depth(DepthInspection)
+    case group(MeasuredCoverageGroup)
     case alignment(AlignmentInspection)
 
-    var depthPosition: GenomicInterval? {
-        guard case .depth(let depth) = self else { return nil }
-        return depth.position
+    var coverageInterval: GenomicInterval? {
+        switch self {
+        case .depth(let depth): depth.position
+        case .group(let group): group.interval
+        case .alignment: nil
+        }
     }
 }
