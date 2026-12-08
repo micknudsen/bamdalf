@@ -130,7 +130,7 @@ struct NativeCoverageOverviewTests {
             }
             return records
         }, alignmentVisibilityLimit: 500, loadPrefetchRegion: { file, interval, budget in
-            _ = await gate.pauseIfArmed(3)
+            Issue.record("Optional BAM read during required recovery")
             return try await file.alignments(in: interval, budget: budget)
         })
         let viewer = try InspectionWindow(session: await files.openedSession(fixture: "missing-cigar", session: session))
@@ -154,16 +154,13 @@ struct NativeCoverageOverviewTests {
         await gate.release(1)
         if widenDuringRecovery {
             try await gate.waitUntilPaused(109)
-            await gate.arm(3)
             let down = try viewer.event(.leftMouseDown, position: 17_000, in: track)
             let drag = try viewer.event(.leftMouseDragged, position: 17_005, in: track)
             let up = try viewer.event(.leftMouseUp, position: 17_000, in: track)
             track.mouseDown(with: down)
             track.mouseDragged(with: drag)
-            // Give the native drag preview an opportunity to launch optional reads.
-            try await Task.sleep(for: .milliseconds(100))
-            #expect(await gate.count(3) == 0)
-            await gate.release(3)
+            // Drain any work this drag scheduled before releasing required recovery.
+            await session.prefetchTask?.value
             track.mouseUp(with: up)
             viewer.window.setContentSize(NSSize(width: 1_232, height: 400))
             viewer.workspace.layoutSubtreeIfNeeded()

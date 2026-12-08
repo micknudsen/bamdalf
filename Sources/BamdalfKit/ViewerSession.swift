@@ -106,7 +106,7 @@ public final class ViewerSession {
     private let loadRegion: @Sendable (BAMFile, GenomicInterval) async throws -> [Alignment]
     private let prefetch: PrefetchConfiguration
     private let loadPrefetchRegion: @Sendable (BAMFile, GenomicInterval, RegionalQueryBudget) async throws -> [Alignment]
-    private var prefetchTask: Task<Void, Never>?
+    private(set) var prefetchTask: Task<Void, Never>?
     private var prefetchID = UUID()
     private struct PrefetchDemand {
         let required: GenomicInterval
