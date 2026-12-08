@@ -1,22 +1,27 @@
 """Compare the native 10 kb pan on v0.4.1 and the overview viewer."""
 import argparse
 import csv
-import hashlib
 import json
 import subprocess
 from pathlib import Path
 
 from oracle import base_depths
 from routes import BASE
+from storage import sha256, verify
 
 
 def require_digest(path, expected):
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    if digest.hexdigest() != expected:
+    if sha256(Path(path)) != expected:
         raise ValueError(f"Unexpected input digest for {path}")
+
+
+def validate_reference(bundle, oracle, probe, output):
+    digest = sha256(bundle)
+    for name in ("dictionary.tsv", "route.tsv"):
+        verify(oracle / name, name)
+    with (output / "reference-probe.json").open("x") as stream:
+        subprocess.run([probe, "probe", bundle, oracle], stdout=stream, check=True)
+    return digest
 
 
 def cases(bundle, pinned):
@@ -59,13 +64,17 @@ def main():
     parser.add_argument("baseline", type=Path)
     parser.add_argument("overview", type=Path)
     parser.add_argument("bundle", type=Path)
+    parser.add_argument("oracle", type=Path, help="Pinned GRCh38 dictionary.tsv and route.tsv from storage.py prepare")
     parser.add_argument("output", type=Path, help="New results directory")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
     pinned = json.loads(BASE.read_text())
+    bundle_digest = validate_reference(args.bundle, args.oracle,
+                                       args.overview.resolve().with_name("ReferenceStorageQualification"), args.output)
     plan = list(cases(args.bundle, pinned))
     protocol = args.output / "protocol.json"
-    protocol.write_text(json.dumps(dict(schema_version=1, cases=[case for _, case in plan]), indent=2) + "\n")
+    protocol.write_text(json.dumps(dict(schema_version=1, reference_bundle_sha256=bundle_digest,
+                                        cases=[case for _, case in plan]), indent=2) + "\n")
     columns = ["case", "iteration", "interval", "viewport_width_points", "backing_scale",
                "coverage_scale", "first_movement_ms", "complete_coverage_ms", "required_query_calls"]
     with (args.output / "samples.csv").open("x", newline="") as stream:
@@ -76,7 +85,7 @@ def main():
             bam = case["bam"]
             require_digest(bam, pinned["inputs"][bam])
             require_digest(bam + ".bai", pinned["indexes"][bam + ".bai"])
-            require_digest(args.bundle, "3ec1b30d17aba361e9ebf44770420ed566c988ca53b1fbeea06c117ed2c6eade")
+            require_digest(args.bundle, bundle_digest)
             output = args.output / case["id"]
             driver = args.baseline if version == "baseline" else args.overview
             subprocess.run([driver.resolve(), protocol, output, case["id"]], check=True)

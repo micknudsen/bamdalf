@@ -480,7 +480,7 @@ struct PrefetchQualification {
         let maximum: Double
 
         init?(workspace: Workspace, step: Step) throws {
-            guard step.expected_depths != nil || step.pan_track_width != nil else { return nil }
+            guard step.expected_depths != nil || step.expected_overview != nil || step.pan_track_width != nil else { return nil }
             guard step.action == "pan_right", let initial = workspace.session.presentation.target,
                   let track = workspace.content.subviews.first(where: { $0.accessibilityLabel() == "Coverage" }) else {
                 throw Failure("Expected a native pan with a starting interval and coverage track")
