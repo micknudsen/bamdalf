@@ -106,7 +106,7 @@ public final class ViewerSession {
     private let loadRegion: @Sendable (BAMFile, GenomicInterval) async throws -> [Alignment]
     private let prefetch: PrefetchConfiguration
     private let loadPrefetchRegion: @Sendable (BAMFile, GenomicInterval, RegionalQueryBudget) async throws -> [Alignment]
-    private var prefetchTask: Task<Void, Never>?
+    private(set) var prefetchTask: Task<Void, Never>?
     private var prefetchID = UUID()
     private struct PrefetchDemand {
         let required: GenomicInterval
@@ -907,25 +907,17 @@ public final class ViewerSession {
             trimOptional()
             startPrefetch(rollingFrom: prefetchMotionOrigin)
         case .failure(let error):
-            if let bundle = selectedReference, let prior = lastSuccessful, let target = prior.target,
-               prior.referenceBases == nil, target.referenceScale(in: viewportWidth) != nil {
-                if target != error.interval {
-                    // A restore at a newly detailed scale also needs readable reference bases.
-                    regionalTask = Task {
-                        let bases = try? await loadReferenceRegion(bundle, target)
-                        guard regionalRequestID == requestID else { return }
-                        if let bases {
-                            lastSuccessful?.referenceBases = ReferenceRegion(interval: target, bases: bases)
-                        } else if target.referenceScale(in: viewportWidth) != nil {
-                            discardRecovery()
-                        }
-                        // A drag may have begun during the recovery read.
-                        completeRegionalLoad(result, requestID: requestID, generation: generation,
-                                             initialScrollGeneration: initialScrollGeneration, continuous: continuous)
-                    }
-                    return regionalTask
+            if let read = recoveryRead(for: error, requestID: requestID) {
+                requiredReadID = requestID
+                regionalTask = Task {
+                    guard regionalRequestID == requestID else { return }
+                    await read()
+                    // Recheck the request, drag state and current grouping after the read.
+                    let remaining = completeRegionalLoad(result, requestID: requestID, generation: generation,
+                        initialScrollGeneration: initialScrollGeneration, continuous: continuous)
+                    await remaining?.value
                 }
-                discardRecovery()
+                return regionalTask
             }
             restoreSuccessfulView(for: error, generation: generation)
         }
@@ -1018,6 +1010,64 @@ public final class ViewerSession {
         return low
     }
 
+    private var recoveryGroups: CoverageGroups? {
+        lastSuccessful?.target.flatMap { coverageGroups(for: $0, visible: $0, width: viewportWidth) }
+    }
+
+    /// Resizing during a required read can change which BAM or reference bases
+    /// the viewer needs to restore the previous successful interval.
+    private func recoveryRead(for error: RegionalLoadError, requestID: UUID) -> (@MainActor () async -> Void)? {
+        if let bam, let groups = recoveryGroups {
+            let gaps = lastSuccessfulCoverage.map { groups.interval.subtracting($0) } ?? [groups.interval]
+            if !gaps.isEmpty {
+                return { await self.extendRecoveryCoverage(to: groups.interval, gaps: gaps, from: bam, requestID: requestID) }
+            }
+        }
+        guard let bundle = selectedReference, let prior = lastSuccessful, let target = prior.target,
+              prior.referenceBases == nil, target.referenceScale(in: viewportWidth) != nil else { return nil }
+        guard target != error.interval else {
+            discardRecovery()
+            return nil
+        }
+        return {
+            let bases = try? await self.loadReferenceRegion(bundle, target)
+            guard self.regionalRequestID == requestID else { return }
+            if let bases {
+                self.lastSuccessful?.referenceBases = ReferenceRegion(interval: target, bases: bases)
+            } else if target.referenceScale(in: self.viewportWidth) != nil {
+                self.discardRecovery()
+            }
+        }
+    }
+
+    private func extendRecoveryCoverage(to interval: GenomicInterval, gaps: [GenomicInterval],
+                                        from bam: BAMFile, requestID: UUID) async {
+        var records = lastSuccessfulRecords
+        for gap in gaps {
+            let available = regionalData.available(for: gap)
+            records += available.records
+            for missing in available.missing {
+                do {
+                    records += try await loadRegion(bam, missing)
+                    guard regionalRequestID == requestID else { return }
+                } catch {
+                    // A further resize may have removed some or all of these
+                    // bases. Retry only the portion the new groups still need.
+                    if regionalRequestID == requestID, let needed = recoveryGroups?.interval,
+                       needed.start <= missing.start, needed.end >= missing.end {
+                        discardRecovery()
+                    }
+                    return
+                }
+            }
+        }
+        let measured = GenomicInterval(reference: interval.reference,
+            start: min(lastSuccessfulCoverage?.start ?? interval.start, interval.start),
+            end: max(lastSuccessfulCoverage?.end ?? interval.end, interval.end))
+        lastSuccessfulRecords = RegionalData.eligible(records, for: measured)
+        lastSuccessfulCoverage = measured
+    }
+
     private func discardRecovery() {
         lastSuccessful = nil
         lastSuccessfulInspection = nil
@@ -1029,11 +1079,8 @@ public final class ViewerSession {
         var restored = presentation
         restored.referenceBases = lastSuccessful?.referenceBases
         restored.target = lastSuccessful?.target
-        restored.coverage = restored.target.flatMap { coverageGroups(for: $0, visible: $0, width: viewportWidth) }.map { groups in
-            guard let prior = lastSuccessfulCoverage, prior.start <= groups.interval.start, prior.end >= groups.interval.end else {
-                return .loading(groups)
-            }
-            return .ready(CoverageBars(groups: groups, records: lastSuccessfulRecords))
+        restored.coverage = recoveryGroups.map { groups in
+            .ready(CoverageBars(groups: groups, records: lastSuccessfulRecords))
         }
         restored.alignments = lastSuccessful?.alignments ?? []
         restored.rowCount = lastSuccessful?.rowCount ?? 0

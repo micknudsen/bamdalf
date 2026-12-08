@@ -147,6 +147,13 @@ actor RegionGate {
         if pending[key] != nil { return }
         await withCheckedContinuation { observers[key] = $0 }
     }
+    func waitUntilPaused(_ key: Int64) async throws {
+        let deadline = ContinuousClock.now + .seconds(4)
+        while pending[key] == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(pending[key] != nil, "Timed out waiting for regional read \(key)")
+    }
     func release(_ key: Int64) { pending.removeValue(forKey: key)?.resume() }
     func count(_ key: Int64) -> Int { counts[key, default: 0] }
 }
