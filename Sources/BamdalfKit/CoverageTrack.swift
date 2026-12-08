@@ -90,15 +90,18 @@ enum CoverageTrack {
     case loading(CoverageGroups)
     case ready(CoverageBars)
 
-    func inspection(at base: Int64) -> CoverageGroupInspection? {
+    private var groups: CoverageGroups {
         switch self {
-        case .loading(let groups):
-            guard let index = groups.index(containing: base) else { return nil }
-            return CoverageGroupInspection(interval: groups.genomicInterval(forGroup: index))
-        case .ready(let bars):
-            guard let index = bars.groups.index(containing: base) else { return nil }
-            return CoverageGroupInspection(interval: bars.groups.genomicInterval(forGroup: index), status: .ready(bars.means[index]))
+        case .loading(let groups): groups
+        case .ready(let bars): bars.groups
         }
+    }
+
+    func inspection(at base: Int64) -> CoverageGroupInspection? {
+        guard let index = groups.index(containing: base) else { return nil }
+        var group = CoverageGroupInspection(interval: groups.genomicInterval(forGroup: index))
+        if case .ready(let bars) = self { group.status = .ready(bars.means[index]) }
+        return group
     }
 
     var label: String {

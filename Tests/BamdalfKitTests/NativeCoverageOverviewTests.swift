@@ -5,23 +5,29 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct NativeCoverageOverviewTests {
+    private func overviewWindow(_ files: FixtureFiles, session: ViewerSession, index: String = "bai") async throws -> InspectionWindow {
+        let opened = try await files.openedSession(fixture: "overview-navigation", indexFormat: index, session: session)
+        let viewer = try InspectionWindow(session: opened)
+        viewer.window.setContentSize(NSSize(width: 1_032, height: 400))
+        viewer.workspace.layoutSubtreeIfNeeded()
+        return viewer
+    }
+
     @Test
     func clippedGroupBecomesMeasuredWhileTheChartIsStillLoading() async throws {
         let files = try FixtureFiles()
         defer { files.remove() }
         let gate = RegionGate()
         let session = ViewerSession(prefetch: .disabled, loadRegion: { file, interval in
-            let records = try await file.alignments(in: interval)
-            for base: Int64 in [10_000, 101] where interval.start <= base && base <= interval.end {
-                _ = await gate.pauseIfArmed(base)
+            if interval.start <= 10_000 && interval.end >= 10_000 {
+                return try await file.heldAlignments(in: interval, gate: gate, key: 10_000)
             }
+            let records = try await file.alignments(in: interval)
+            if interval.start <= 101 && interval.end >= 101 { _ = await gate.pauseIfArmed(101) }
             return records
         })
-        let viewer = try InspectionWindow(session: await files.openedSession(fixture: "overview-navigation", session: session))
+        let viewer = try await overviewWindow(files, session: session)
         defer { viewer.window.close() }
-        viewer.window.setContentSize(NSSize(width: 1_032, height: 400))
-        viewer.workspace.layoutSubtreeIfNeeded()
-        await gate.arm(10_000)
         await gate.arm(101)
         try viewer.typeInterval("chr1:105-10104")
         try await gate.waitUntilPaused(10_000)
@@ -36,7 +42,7 @@ struct NativeCoverageOverviewTests {
         #expect(pending.colorAt(x: 0, y: 30) != empty.colorAt(x: 0, y: 30))
         #expect(pending.colorAt(x: 1, y: 30) == empty.colorAt(x: 1, y: 30))
         await gate.release(101)
-        // 250 reads each cover eight bases in the group, including bases left of the viewport.
+        // 250 alignments each cover eight bases in the group, including bases left of the viewport.
         try await viewer.expectPanel("chr1:101-110", "Mean depth 200×")
         #expect(track.accessibilityValue() as? String == "Loading coverage…")
         let measured = try renderTrackBitmap(in: track, window: viewer.window, height: 54)
@@ -61,11 +67,9 @@ struct NativeCoverageOverviewTests {
             }
             return records
         })
-        let viewer = try InspectionWindow(session: await files.openedSession(fixture: "overview-navigation", indexFormat: "csi", session: session))
+        let viewer = try await overviewWindow(files, session: session, index: "csi")
         defer { viewer.window.close() }
         await session.openReference(try files.reference("paired.bref", fasta: ">chr1\n" + String(repeating: "A", count: 30_000)))
-        viewer.window.setContentSize(NSSize(width: 1_032, height: 400))
-        viewer.workspace.layoutSubtreeIfNeeded()
         try await viewer.enterInterval("chr1:1700-1800")
         await gate.arm(1_000)
         await gate.arm(101)
@@ -123,10 +127,8 @@ struct NativeCoverageOverviewTests {
             }
             return records
         })
-        let viewer = try InspectionWindow(session: await files.openedSession(fixture: "overview-navigation", session: session))
+        let viewer = try await overviewWindow(files, session: session)
         defer { viewer.window.close() }
-        viewer.window.setContentSize(NSSize(width: 1_032, height: 400))
-        viewer.workspace.layoutSubtreeIfNeeded()
         await gate.arm(10_000)
         await gate.arm(101)
         try viewer.typeInterval("chr1:105-10104")
@@ -139,7 +141,7 @@ struct NativeCoverageOverviewTests {
         if groupFailsFirst {
             await gate.release(101)
             await selection?.value
-            try await viewer.expectPanel("chr1:101-110", "Coverage unavailable")
+            #expect(viewer.hasLabel("Loading coverage…"))
             #expect(track.accessibilityValue() as? String == "Loading coverage…")
         }
         await gate.release(10_000)
@@ -152,6 +154,38 @@ struct NativeCoverageOverviewTests {
         try await viewer.expectPanel("chr1:101-110", "Mean depth 200×")
         #expect(track.accessibilityValue() as? String == "200×")
         #expect(viewer.window.attachedSheet == nil)
+    }
+
+    @Test
+    func malformedGroupStaysUnknownWhenTheRequiredReadRestoresTheView() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let gate = RegionGate()
+        let session = ViewerSession(prefetch: .disabled, loadRegion: { file, interval in
+            if interval.start <= 17_200 && interval.end >= 17_200 { _ = await gate.pauseIfArmed(17_200) }
+            return try await file.alignments(in: interval)
+        })
+        let viewer = try InspectionWindow(session: await files.openedSession(fixture: "missing-cigar", session: session))
+        defer {
+            if let sheet = viewer.window.attachedSheet { viewer.window.endSheet(sheet) }
+            viewer.window.close()
+        }
+        try await viewer.enterInterval("tiny:101-110")
+        let track = try viewer.coverageTrack()
+        await gate.arm(17_200)
+        try viewer.typeInterval("tiny:16601-18200")
+        try await gate.waitUntilPaused(17_200)
+        try viewer.click(17_001, in: track)
+        try await viewer.expectPanel("tiny:16,999-17,001", "Loading coverage…")
+        await session.inspectionTask?.value
+        #expect(viewer.hasLabel("Loading coverage…"))
+        #expect(viewer.window.attachedSheet == nil)
+        await gate.release(17_200)
+        try await viewer.waitForRegion()
+        #expect(viewer.hasLabel("tiny:101-110"))
+        #expect(track.accessibilityValue() as? String == "1×")
+        #expect(viewer.window.sheets.count == 1)
+        try await viewer.expectPanel("tiny:16,999-17,001", "Coverage unavailable")
     }
 
     @Test(arguments: ["bai", "csi"])
@@ -497,5 +531,20 @@ struct NativeCoverageOverviewTests {
             #expect(track.accessibilityValue() as? String == "1.67×")
             #expect(try plottedHeights(at: [14, 607]) == [40, 12])
         }
+    }
+}
+
+private extension BAMFile {
+    /// Keep the native reader occupied until the window releases the viewport read.
+    func heldAlignments(in interval: GenomicInterval, gate: RegionGate, key: Int64) throws -> [Alignment] {
+        let resume = DispatchSemaphore(value: 0)
+        Task.detached {
+            await gate.pause(key)
+            resume.signal()
+        }
+        guard resume.wait(timeout: .now() + 10) == .success else {
+            throw RegionalLoadError(interval: interval, message: "Timed out waiting to release the viewport reader")
+        }
+        return try alignments(in: interval)
     }
 }

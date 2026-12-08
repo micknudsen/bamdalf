@@ -62,8 +62,8 @@ one, to inspect its full interval and **Mean depth**. A thin outline
 follows those bases as you zoom, resize, or pan. At individual-base zoom,
 click a column to replace the group's mean with that base's exact counts.
 
-While the track shows **Loading coverage…**, use the ruler to select a group
-or an individual base. The inspector shows its location immediately. A group
+While the track shows **Loading coverage…**, click the coverage track below a
+ruler coordinate to select its group or base. The inspector shows the location immediately. A group
 shows **Loading coverage…** until its full mean is ready, including any bases
 outside the viewport. A measured empty group shows **Mean depth 0×**. At
 individual-base zoom, the panel fills in the counts when that position is ready.
