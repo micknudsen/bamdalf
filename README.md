@@ -57,7 +57,10 @@ At wider zoom through 10,000 visible bases, each coverage bar shows the mean
 depth across a group of neighboring bases, including uncovered positions.
 Groups start at contig base 1. Partly visible groups keep their full mean, and
 the tallest visible mean sets the scale. This overview works with a BAM alone
-or with a compatible reference.
+or with a compatible reference. Click anywhere in a measured column, including
+an empty one, to inspect its full interval and **Mean depth**. A thin outline
+follows those bases as you zoom, resize, or pan. At individual-base zoom,
+click a column to replace the group's mean with that base's exact counts.
 
 While the per-base track shows **Loading coverage…**, click a column to inspect its
 coordinate. The panel fills in the counts as soon as that position is ready.

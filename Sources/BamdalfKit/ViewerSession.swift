@@ -37,7 +37,7 @@ public struct ViewerPresentation {
     public var references: [ReferenceSequence] = []
     public var intervalText = ""
     public var target: GenomicInterval?
-    var inspectedColumn: InspectedColumn?
+    var inspectedColumn: InspectedSpan?
     var coverage: CoverageTrack?
     public var previewOffsetInBases = 0.0
     var visibleInterval: GenomicInterval? {
@@ -189,6 +189,12 @@ public final class ViewerSession {
         return region.bases[Int(point.start - region.interval.start)]
     }
 
+    func inspect(_ group: MeasuredCoverageGroup) {
+        inspectionTask?.cancel()
+        inspectionTask = nil
+        inspection = .group(group)
+    }
+
     func inspect(_ position: GenomicInterval) {
         guard let bam, let query = inspectionQuery(at: position) else { return }
         inspectionTask?.cancel()
@@ -274,6 +280,7 @@ public final class ViewerSession {
         switch selection {
         case .alignment(let selected): inspect(selected)
         case .depth(let selected): inspect(selected.position)
+        case .group(let selected): inspect(selected)
         case nil: closeInspection()
         }
     }

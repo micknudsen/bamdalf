@@ -69,6 +69,10 @@ final class PileupInspectorView: NSView {
             mode.stringValue = "Depth"
             heading.stringValue = depth.heading
             detail.stringValue = depth.detail
+        case .group(let group):
+            mode.stringValue = "Depth"
+            heading.stringValue = group.interval.formatted
+            detail.stringValue = "Mean depth " + formatMeanDepth(group.mean)
         case .alignment(let selection):
             mode.stringValue = "Alignment"
             heading.stringValue = selection.record.name

@@ -6,6 +6,103 @@ import Testing
 @Suite(.serialized)
 struct NativeCoverageOverviewTests {
     @Test(arguments: ["bai", "csi"])
+    func measuredColumnsInspectFullGroupsBeforeDisplaySampling(index: String) async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try await InspectionWindow(files: files, index: index)
+        defer { viewer.window.close() }
+        try await viewer.enterInterval("tiny:101-1700")
+        let track = try viewer.coverageTrack()
+        try #require(track.bounds.width == 608)
+        #expect(viewer.visibleViews(in: viewer.workspace).contains { $0.toolTip == "Downsampled: some alignments are not shown." })
+        // Only bases 101 and 102 are visible. All 100 observations are at base 100.
+        try viewer.click(101, in: track, y: 1)
+        try await viewer.expectPanel("tiny:100-102", "Mean depth 33.33×")
+        #expect(viewer.hasLabel("tiny:101-1,700"))
+        let beforeZero = try renderTrackBitmap(in: track, window: viewer.window, height: 54)
+        try viewer.click(105, in: track, y: 52)
+        try await viewer.expectPanel("tiny:103-105", "Mean depth 0×")
+        let zero = try renderTrackBitmap(in: track, window: viewer.window, height: 54)
+        #expect(zero.colorAt(x: 1, y: 30) != beforeZero.colorAt(x: 1, y: 30))
+        // Exactly one point per base. Replace the inspected group with a single position.
+        try await viewer.enterInterval("tiny:1-608")
+        try viewer.click(100, in: track)
+        try await viewer.expectPanel("tiny:100", "Base depth 100   A 90 (90%)   C 0 (0%)   G 0 (0%)   T 10 (10%)")
+    }
+
+    @Test
+    func groupOutlineKeepsItsOriginalBordersAcrossZoomResizeAndPan() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try InspectionWindow(session: await files.openedSession(fixture: "overview-navigation"))
+        defer { viewer.window.close() }
+        viewer.window.setContentSize(NSSize(width: 1_032, height: 400))
+        viewer.workspace.layoutSubtreeIfNeeded()
+        try await viewer.enterInterval("chr1:108-10107")
+        let track = try viewer.coverageTrack()
+        try #require(track.bounds.width == 1_000)
+        // Of 250 reads, each covers eight positions in 101–110. The viewport starts at 108.
+        try viewer.click(109, in: track)
+        try await viewer.expectPanel("chr1:101-110", "Mean depth 200×")
+        try viewer.click(2_000, in: track)
+        try viewer.click(2_000, in: track, count: 2)
+        try await viewer.waitForRegion()
+        try await viewer.finishGesture()
+        #expect(viewer.hasLabel("chr1:1-5,000"))
+        try await viewer.expectPanel("chr1:101-110", "Mean depth 200×")
+        // Five bases per bar at 1,000 points. Resize to seven bases per bar.
+        viewer.window.setContentSize(NSSize(width: 832, height: 400))
+        viewer.workspace.layoutSubtreeIfNeeded()
+        try await viewer.waitForRegion()
+        try #require(track.bounds.width == 800)
+        try await viewer.expectPanel("chr1:101-110", "Mean depth 200×")
+        let regrouped = try renderTrackBitmap(in: track, window: viewer.window, height: 54)
+        try await viewer.enterInterval("chr1:65-164")
+        try await viewer.expectPanel("chr1:101-110", "Mean depth 200×")
+        // At eight points per base, the selection spans x=288..<368.
+        let whole = try renderTrackBitmap(in: track, window: viewer.window, height: 54)
+        let border = whole.colorAt(x: 288, y: 30)
+        #expect(border != whole.colorAt(x: 289, y: 30))
+        #expect(border != whole.colorAt(x: 287, y: 30))
+        #expect(border == whole.colorAt(x: 367, y: 30))
+        // Check the straight horizontal edges between the antialiased corner joins.
+        #expect((289..<367).allSatisfy { whole.colorAt(x: $0, y: 14) == border && whole.colorAt(x: $0, y: 53) == border })
+        try viewer.drag(from: 150, to: 107, in: track)
+        try await viewer.waitForRegion()
+        #expect(viewer.hasLabel("chr1:108-207"))
+        try await viewer.expectPanel("chr1:101-110", "Mean depth 200×")
+        let clipped = try renderTrackBitmap(in: track, window: viewer.window, height: 54)
+        #expect(clipped.colorAt(x: 0, y: 30) != border)
+        #expect(clipped.colorAt(x: 23, y: 30) == border)
+        #expect(clipped.colorAt(x: 24, y: 30) != border)
+        #expect((0..<23).allSatisfy { clipped.colorAt(x: $0, y: 14) == border && clipped.colorAt(x: $0, y: 53) == border })
+        try await viewer.enterInterval("chr1:1-5000")
+        try viewer.closeButton().performClick(nil)
+        let unselected = try renderTrackBitmap(in: track, window: viewer.window, height: 54)
+        // The original ten-base group still occupied x=16..<17.6 after regrouping.
+        let marked = (0..<800).filter { regrouped.colorAt(x: $0, y: 30) != unselected.colorAt(x: $0, y: 30) }
+        #expect(marked == [16, 17])
+    }
+
+    @Test
+    func sharedColumnBoundarySelectsTheGroupStartingAtThePointer() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try await InspectionWindow(files: files)
+        defer { viewer.window.close() }
+        try await viewer.enterInterval("tiny:1-904")
+        let track = try viewer.coverageTrack()
+        try #require(track.bounds.width == 608)
+        // A quarter of 904 bases is exactly 226 bases, or 152 screen points.
+        // Start from base 1's center so both clicks land at exact point coordinates.
+        let firstCenter = 0.5 * 608 / 904
+        try viewer.click(1, in: track, xOffset: 151.5 - firstCenter)
+        try await viewer.expectPanel("tiny:225-226", "Mean depth 0×")
+        try viewer.click(1, in: track, xOffset: 152 - firstCenter)
+        try await viewer.expectPanel("tiny:227-228", "Mean depth 0×")
+    }
+
+    @Test(arguments: ["bai", "csi"])
     func panRevealsTheCompleteEdgeGroupAndItsFinalScale(index: String) async throws {
         let files = try FixtureFiles()
         defer { files.remove() }
