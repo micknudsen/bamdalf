@@ -20,6 +20,11 @@ struct CoverageGroups {
                                    end: visible.end + min(remaining, contigLength - visible.end))
     }
 
+    init(singleGroup interval: GenomicInterval) {
+        self.interval = interval
+        self.size = interval.end - interval.start + 1
+    }
+
     var count: Int { Int((interval.end - interval.start) / size + 1) }
 
     func index(containing base: Int64) -> Int? {
@@ -73,16 +78,6 @@ struct CoverageBars {
         self.means = means
         maximum = means.max() ?? 0
     }
-
-    func group(at base: Int64) -> MeasuredCoverageGroup? {
-        guard let index = groups.index(containing: base) else { return nil }
-        return MeasuredCoverageGroup(interval: groups.genomicInterval(forGroup: index), mean: means[index])
-    }
-}
-
-struct MeasuredCoverageGroup {
-    let interval: GenomicInterval
-    let mean: Double
 }
 
 func formatMeanDepth(_ depth: Double) -> String {
@@ -94,6 +89,17 @@ func formatMeanDepth(_ depth: Double) -> String {
 enum CoverageTrack {
     case loading(CoverageGroups)
     case ready(CoverageBars)
+
+    func inspection(at base: Int64) -> CoverageGroupInspection? {
+        switch self {
+        case .loading(let groups):
+            guard let index = groups.index(containing: base) else { return nil }
+            return CoverageGroupInspection(interval: groups.genomicInterval(forGroup: index))
+        case .ready(let bars):
+            guard let index = bars.groups.index(containing: base) else { return nil }
+            return CoverageGroupInspection(interval: bars.groups.genomicInterval(forGroup: index), status: .ready(bars.means[index]))
+        }
+    }
 
     var label: String {
         switch self {
@@ -128,7 +134,7 @@ final class GenomicCoverageView: GenomicTrackView {
     required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
 
     var inspect: ((GenomicInterval) -> Void)?
-    var inspectGroup: ((MeasuredCoverageGroup) -> Void)?
+    var inspectGroup: ((CoverageGroupInspection) -> Void)?
     var inspectedGroup: InspectedSpan?
 
     override func inspectionAction(at point: NSPoint) -> (() -> Void)? {
@@ -138,7 +144,7 @@ final class GenomicCoverageView: GenomicTrackView {
         if bounds.width >= span, let inspect {
             return { inspect(GenomicInterval(reference: target.reference, start: base, end: base)) }
         }
-        guard case .ready(let bars) = coverage, let group = bars.group(at: base), let inspectGroup else { return nil }
+        guard let group = coverage.inspection(at: base), let inspectGroup else { return nil }
         return { inspectGroup(group) }
     }
 

@@ -57,15 +57,18 @@ At wider zoom through 10,000 visible bases, each coverage bar shows the mean
 depth across a group of neighboring bases, including uncovered positions.
 Groups start at contig base 1. Partly visible groups keep their full mean, and
 the tallest visible mean sets the scale. This overview works with a BAM alone
-or with a compatible reference. Click anywhere in a measured column, including
-an empty one, to inspect its full interval and **Mean depth**. A thin outline
+or with a compatible reference. Click anywhere in a column, including an empty
+one, to inspect its full interval and **Mean depth**. A thin outline
 follows those bases as you zoom, resize, or pan. At individual-base zoom,
 click a column to replace the group's mean with that base's exact counts.
 
-While the per-base track shows **Loading coverage…**, click a column to inspect its
-coordinate. The panel fills in the counts as soon as that position is ready.
-The bars and scale appear together once the whole visible interval has been
-measured. A maximum of **0×** means every visible position has zero base depth.
+While the track shows **Loading coverage…**, use the ruler to select a group
+or an individual base. The inspector shows its location immediately. A group
+shows **Loading coverage…** until its full mean is ready, including any bases
+outside the viewport. A measured empty group shows **Mean depth 0×**. At
+individual-base zoom, the panel fills in the counts when that position is ready.
+The bars and scale appear together once all visible columns are measured.
+A maximum of **0×** means every visible column has zero depth.
 
 Opening, replacing, or closing a reference updates the selected depth or
 alignment in place, even offscreen. For a read base stored as `=`, the

@@ -189,10 +189,34 @@ public final class ViewerSession {
         return region.bases[Int(point.start - region.interval.start)]
     }
 
-    func inspect(_ group: MeasuredCoverageGroup) {
+    func inspect(_ group: CoverageGroupInspection) {
         inspectionTask?.cancel()
         inspectionTask = nil
+        guard case .loading = group.status, let bam else {
+            inspection = .group(group)
+            return
+        }
+        let interval = group.interval
+        let available = regionalData.available(for: interval)
+        if available.missing.isEmpty {
+            inspection = .group(group.measured(with: available.records))
+            return
+        }
         inspection = .group(group)
+        inspectionTask = Task {
+            defer { if !Task.isCancelled { inspectionTask = nil } }
+            do {
+                let records = try await loadRegion(bam, interval)
+                guard !Task.isCancelled, self.bam === bam else { return }
+                let eligible = RegionalData.eligible(records, for: interval)
+                inspection = .group(group.measured(with: eligible))
+                admit(eligible, for: interval)
+                refreshLoadingCoverage()
+            } catch {
+                guard !Task.isCancelled, self.bam === bam else { return }
+                inspection = .group(CoverageGroupInspection(interval: interval, status: .unavailable))
+            }
+        }
     }
 
     func inspect(_ position: GenomicInterval) {
@@ -579,6 +603,16 @@ public final class ViewerSession {
     }
 
     private func refreshInspection(afterReading interval: GenomicInterval) {
+        if case .group(let group) = inspection {
+            if case .ready = group.status { return }
+            guard interval.distance(to: group.interval) == 0 else { return }
+            let available = regionalData.available(for: group.interval)
+            guard available.missing.isEmpty else { return }
+            inspectionTask?.cancel()
+            inspectionTask = nil
+            inspection = .group(group.measured(with: available.records))
+            return
+        }
         guard case .depth(var selected) = inspection else { return }
         if case .ready = selected.status { return }
         guard selectedReference == nil || selected.reference != nil,

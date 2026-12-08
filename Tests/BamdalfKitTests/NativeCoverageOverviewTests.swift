@@ -5,6 +5,155 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct NativeCoverageOverviewTests {
+    @Test
+    func clippedGroupBecomesMeasuredWhileTheChartIsStillLoading() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let gate = RegionGate()
+        let session = ViewerSession(prefetch: .disabled, loadRegion: { file, interval in
+            let records = try await file.alignments(in: interval)
+            for base: Int64 in [10_000, 101] where interval.start <= base && base <= interval.end {
+                _ = await gate.pauseIfArmed(base)
+            }
+            return records
+        })
+        let viewer = try InspectionWindow(session: await files.openedSession(fixture: "overview-navigation", session: session))
+        defer { viewer.window.close() }
+        viewer.window.setContentSize(NSSize(width: 1_032, height: 400))
+        viewer.workspace.layoutSubtreeIfNeeded()
+        await gate.arm(10_000)
+        await gate.arm(101)
+        try viewer.typeInterval("chr1:105-10104")
+        try await gate.waitUntilPaused(10_000)
+        let track = try viewer.coverageTrack()
+        try #require(track.bounds.width == 1_000)
+        let empty = try renderTrackBitmap(in: track, window: viewer.window, height: 54)
+        #expect(track.accessibilityValue() as? String == "Loading coverage…")
+        try viewer.click(105, in: track, y: 1)
+        try await viewer.expectPanel("chr1:101-110", "Loading coverage…")
+        try await gate.waitUntilPaused(101)
+        let pending = try renderTrackBitmap(in: track, window: viewer.window, height: 54)
+        #expect(pending.colorAt(x: 0, y: 30) != empty.colorAt(x: 0, y: 30))
+        #expect(pending.colorAt(x: 1, y: 30) == empty.colorAt(x: 1, y: 30))
+        await gate.release(101)
+        // 250 reads each cover eight bases in the group, including bases left of the viewport.
+        try await viewer.expectPanel("chr1:101-110", "Mean depth 200×")
+        #expect(track.accessibilityValue() as? String == "Loading coverage…")
+        let measured = try renderTrackBitmap(in: track, window: viewer.window, height: 54)
+        #expect(measured.representation(using: .png, properties: [:]) == pending.representation(using: .png, properties: [:]))
+        await gate.release(10_000)
+        try await viewer.waitForRegion()
+        #expect(track.accessibilityValue() as? String == "200×")
+        let complete = try renderTrackBitmap(in: track, window: viewer.window, height: 54)
+        // The second peak (40×) is eight of the forty plot points tall.
+        #expect((14..<54).filter { complete.colorAt(x: 90, y: $0) != complete.colorAt(x: 10, y: $0) }.count == 8)
+    }
+
+    @Test
+    func cachedZeroSurvivesEarlierGroupAndViewReads() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let gate = RegionGate()
+        let session = ViewerSession(prefetch: .disabled, loadRegion: { file, interval in
+            let records = try await file.alignments(in: interval)
+            for base: Int64 in [1_000, 101] where interval.start <= base && base <= interval.end {
+                _ = await gate.pauseIfArmed(base)
+            }
+            return records
+        })
+        let viewer = try InspectionWindow(session: await files.openedSession(fixture: "overview-navigation", indexFormat: "csi", session: session))
+        defer { viewer.window.close() }
+        await session.openReference(try files.reference("paired.bref", fasta: ">chr1\n" + String(repeating: "A", count: 30_000)))
+        viewer.window.setContentSize(NSSize(width: 1_032, height: 400))
+        viewer.workspace.layoutSubtreeIfNeeded()
+        try await viewer.enterInterval("chr1:1700-1800")
+        await gate.arm(1_000)
+        await gate.arm(101)
+        try viewer.typeInterval("chr1:105-10104")
+        try await gate.waitUntilPaused(1_000)
+        let oldView = session.submitInterval()
+        let track = try viewer.coverageTrack()
+        try viewer.click(105, in: track)
+        try await viewer.expectPanel("chr1:101-110", "Loading coverage…")
+        try await gate.waitUntilPaused(101)
+        let oldGroup = session.inspectionTask
+        let first = try renderTrackBitmap(in: track, window: viewer.window, height: 54)
+
+        // The first successful viewport already measured this empty group.
+        let render = session.onPresentationChange
+        var sawPendingZero = false
+        session.onPresentationChange = {
+            render?()
+            if viewer.hasLabel("chr1:1,651-1,660") && viewer.hasLabel("Loading coverage…") { sawPendingZero = true }
+        }
+        try viewer.click(1_655, in: track)
+        try await viewer.expectPanel("chr1:1,651-1,660", "Mean depth 0×")
+        session.onPresentationChange = render
+        #expect(!sawPendingZero)
+        #expect(track.accessibilityValue() as? String == "Loading coverage…")
+        let second = try renderTrackBitmap(in: track, window: viewer.window, height: 54)
+        #expect(first.colorAt(x: 0, y: 30) != second.colorAt(x: 0, y: 30))
+        #expect(first.colorAt(x: 155, y: 30) != second.colorAt(x: 155, y: 30))
+        await gate.release(101)
+        await oldGroup?.value
+        try await viewer.expectPanel("chr1:1,651-1,660", "Mean depth 0×")
+        let lateGroup = try renderTrackBitmap(in: track, window: viewer.window, height: 54)
+        #expect(lateGroup.representation(using: .png, properties: [:]) == second.representation(using: .png, properties: [:]))
+
+        try await viewer.enterInterval("chr1:15001-20000")
+        await gate.release(1_000)
+        await oldView?.value
+        #expect(viewer.hasLabel("chr1:15,001-20,000"))
+        #expect(track.accessibilityValue() as? String == "0×")
+        try await viewer.expectPanel("chr1:1,651-1,660", "Mean depth 0×")
+        #expect(viewer.window.attachedSheet == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func regionalDataMeasuresTheSelectionEvenIfItsOwnReadFails(groupFailsFirst: Bool) async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let gate = RegionGate()
+        let session = ViewerSession(prefetch: .disabled, loadRegion: { file, interval in
+            let records = try await file.alignments(in: interval)
+            if interval.start <= 10_000 && interval.end >= 10_000 {
+                _ = await gate.pauseIfArmed(10_000)
+            } else if interval.start <= 101 && interval.end >= 101, await gate.pauseIfArmed(101) {
+                throw RegionalLoadError(interval: interval, message: "Selected group read failed")
+            }
+            return records
+        })
+        let viewer = try InspectionWindow(session: await files.openedSession(fixture: "overview-navigation", session: session))
+        defer { viewer.window.close() }
+        viewer.window.setContentSize(NSSize(width: 1_032, height: 400))
+        viewer.workspace.layoutSubtreeIfNeeded()
+        await gate.arm(10_000)
+        await gate.arm(101)
+        try viewer.typeInterval("chr1:105-10104")
+        try await gate.waitUntilPaused(10_000)
+        let track = try viewer.coverageTrack()
+        try viewer.click(105, in: track)
+        try await viewer.expectPanel("chr1:101-110", "Loading coverage…")
+        try await gate.waitUntilPaused(101)
+        let selection = session.inspectionTask
+        if groupFailsFirst {
+            await gate.release(101)
+            await selection?.value
+            try await viewer.expectPanel("chr1:101-110", "Coverage unavailable")
+            #expect(track.accessibilityValue() as? String == "Loading coverage…")
+        }
+        await gate.release(10_000)
+        try await viewer.waitForRegion()
+        try await viewer.expectPanel("chr1:101-110", "Mean depth 200×")
+        if !groupFailsFirst {
+            await gate.release(101)
+            await selection?.value
+        }
+        try await viewer.expectPanel("chr1:101-110", "Mean depth 200×")
+        #expect(track.accessibilityValue() as? String == "200×")
+        #expect(viewer.window.attachedSheet == nil)
+    }
+
     @Test(arguments: ["bai", "csi"])
     func measuredColumnsInspectFullGroupsBeforeDisplaySampling(index: String) async throws {
         let files = try FixtureFiles()

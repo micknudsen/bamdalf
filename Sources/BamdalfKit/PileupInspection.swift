@@ -85,6 +85,25 @@ struct DepthInspection {
     }
 }
 
+struct CoverageGroupInspection {
+    let interval: GenomicInterval
+    enum Status { case loading, ready(Double), unavailable }
+    var status: Status = .loading
+
+    func measured(with records: [Alignment]) -> Self {
+        let bars = CoverageBars(groups: CoverageGroups(singleGroup: interval), records: records)
+        return Self(interval: interval, status: .ready(bars.means[0]))
+    }
+
+    var detail: String {
+        switch status {
+        case .loading: "Loading coverage…"
+        case .unavailable: "Coverage unavailable"
+        case .ready(let mean): "Mean depth " + formatMeanDepth(mean)
+        }
+    }
+}
+
 struct AlignmentInspection {
     let record: Alignment
     let contig: String
@@ -154,7 +173,7 @@ struct AlignmentInspection {
 
 enum PileupInspection {
     case depth(DepthInspection)
-    case group(MeasuredCoverageGroup)
+    case group(CoverageGroupInspection)
     case alignment(AlignmentInspection)
 
     var coverageInterval: GenomicInterval? {
