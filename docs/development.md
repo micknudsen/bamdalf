@@ -141,7 +141,7 @@ visible reference bases from the currently selected bundle.
 Opening the first source shows **Enter a genomic interval** and focuses the field.
 Enter a 1-based inclusive interval such as `tiny:100-200`, or a position such as
 `tiny:100` to see the surrounding bases. Pressing Return on a position preserves
-the span when the destination can display coverage (a BAM contig) or nucleotide
+the span when the destination can display exact per-base coverage (a BAM contig) or nucleotide
 letters (a reference-only contig). From an empty or wider view, the span gives
 each base at least eight screen points, up to the contig length.
 Enter validates against the selected contig dictionary, formats the field,

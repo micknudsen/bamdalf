@@ -819,7 +819,7 @@ struct NativePileupInspectionTests {
         await viewer.navigate("tiny:1-\(width)")
         #expect(!track.isHidden)
         await viewer.navigate("tiny:1-\(width + 1)")
-        #expect(track.isHidden && track.frame.height == 0)
+        #expect(!track.isHidden && track.accessibilityValue() as? String == "50×")
         await viewer.navigate("extra:1-4")
         #expect(track.isHidden && track.frame.height == 0)
     }
