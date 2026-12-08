@@ -342,7 +342,9 @@ public final class ViewerSession {
         let previousWidth = viewportWidth
         viewportWidth = width
         guard let target = (dragOrigin ?? presentation).target else { return nil }
-        guard (target.referenceScale(in: previousWidth) == nil) != (target.referenceScale(in: width) == nil) else { return nil }
+        let referenceDetailChanged = (target.referenceScale(in: previousWidth) == nil) != (target.referenceScale(in: width) == nil)
+        let previousGroup = coverageGroups(for: target, visible: target, width: previousWidth)?.size
+        guard referenceDetailChanged || previousGroup != coverageGroups(for: target, visible: target, width: width)?.size else { return nil }
         _ = restoreDragOrigin()
         return loadTarget(target, preservingPanContinuity: true, prefetchAfterLoad: true)
     }
@@ -396,11 +398,15 @@ public final class ViewerSession {
         var next = presentation
         next.target = preview
         next.previewOffsetInBases = remainder
+        let groups = coverageGroups(for: preview, visible: visibleBases, width: viewportWidth)
+        let measured = groups?.interval ?? visibleBases
         let candidates = needsBAMRecords(for: target)
-            ? regionalData.previewRecords(in: visibleBases, required: requiredInterval(for: visibleBases, showingAlignments: !origin.isAlignmentSuppressed)) : []
-        next.coverage = coverage(for: preview, visible: visibleBases, records:
-            regionalData.missingCoverage(for: visibleBases).isEmpty ? candidates : nil)
-        displaySample(origin.isAlignmentSuppressed ? [] : candidates, in: &next, retaining: presentation.alignments)
+            ? regionalData.previewRecords(in: measured, required: requiredInterval(for: visibleBases, showingAlignments: !origin.isAlignmentSuppressed, groups: groups)) : []
+        next.coverage = groups.map { groups in
+            regionalData.missingCoverage(for: measured).isEmpty ? .ready(CoverageBars(groups: groups, records: candidates)) : .loading(groups)
+        }
+        let visibleRecords = measured == visibleBases ? candidates : RegionalData.visible(candidates, in: visibleBases)
+        displaySample(origin.isAlignmentSuppressed ? [] : visibleRecords, in: &next, retaining: presentation.alignments)
         next.rowCount = max(presentation.rowCount, (next.alignments.map(\.row).max() ?? -1) + 1)
         next.isLoading = false
         if let bundle = selectedReference {
@@ -534,20 +540,21 @@ public final class ViewerSession {
         submitInterval(preservingPanContinuity: false, prefetchAfterLoad: true)
     }
 
-    private func requiredInterval(for visible: GenomicInterval, showingAlignments: Bool) -> GenomicInterval {
-        // Soft-clipped tails widen the search for displayed rows only.
-        guard showingAlignments else { return visible }
+    private func requiredInterval(for visible: GenomicInterval, showingAlignments: Bool, groups: CoverageGroups?) -> GenomicInterval {
+        let measured = groups?.interval ?? visible
+        guard showingAlignments else { return measured }
         let length = presentation.references.contig(named: visible.reference)!.length
         return GenomicInterval(reference: visible.reference,
-                               start: visible.start - min(tailSearchMargin, visible.start - 1),
-                               end: visible.end + min(tailSearchMargin, length - visible.end))
+                               start: min(measured.start, visible.start - min(tailSearchMargin, visible.start - 1)),
+                               end: max(measured.end, visible.end + min(tailSearchMargin, length - visible.end)))
     }
 
     private var committedRequired: GenomicInterval? {
         let committed = dragOrigin ?? presentation
         guard let target = committed.target, isBAMContig(target.reference),
               needsBAMRecords(for: target) else { return nil }
-        return requiredInterval(for: target, showingAlignments: !committed.isAlignmentSuppressed)
+        return requiredInterval(for: target, showingAlignments: !committed.isAlignmentSuppressed,
+                                groups: coverageGroups(for: target, visible: target, width: viewportWidth))
     }
 
     private func admit(_ records: [Alignment], for interval: GenomicInterval) {
@@ -581,7 +588,8 @@ public final class ViewerSession {
     private var previewRequired: GenomicInterval? {
         guard let target = presentation.target, let visible = presentation.visibleInterval,
               needsBAMRecords(for: target) else { return nil }
-        return requiredInterval(for: visible, showingAlignments: !presentation.isAlignmentSuppressed)
+        return requiredInterval(for: visible, showingAlignments: !presentation.isAlignmentSuppressed,
+                                groups: coverageGroups(for: target, visible: visible, width: viewportWidth))
     }
 
     private func trimOptional() {
@@ -743,20 +751,18 @@ public final class ViewerSession {
     }
 
     private func needsBAMRecords(for target: GenomicInterval) -> Bool {
-        target.end - target.start + 1 <= alignmentVisibilityLimit || target.referenceScale(in: viewportWidth) != nil
+        target.end - target.start + 1 <= alignmentVisibilityLimit || CoverageGroups.groupSize(for: target, width: viewportWidth) != nil
     }
 
-    private func coverage(for target: GenomicInterval, visible: GenomicInterval, records: @autoclosure () -> [Alignment]?) -> CoverageTrack? {
-        guard target.referenceScale(in: viewportWidth) != nil,
-              isBAMContig(target.reference) else { return nil }
-        guard let records = records() else { return .loading }
-        return .ready(BaseDepths(in: visible, records: records))
+    private func coverageGroups(for target: GenomicInterval, visible: GenomicInterval, width: Double) -> CoverageGroups? {
+        guard let contig = bam?.references.contig(named: target.reference) else { return nil }
+        return CoverageGroups(target: target, visible: visible, width: width, contigLength: contig.length)
     }
 
     private func refreshLoadingCoverage() {
-        guard dragOrigin == nil, case .loading? = presentation.coverage, let target = presentation.target,
-              regionalData.missingCoverage(for: target).isEmpty else { return }
-        presentation.coverage = .ready(BaseDepths(in: target, records: regionalData.available(for: target).records))
+        guard dragOrigin == nil, case .loading(let groups)? = presentation.coverage,
+              regionalData.missingCoverage(for: groups.interval).isEmpty else { return }
+        presentation.coverage = .ready(CoverageBars(groups: groups, records: regionalData.available(for: groups.interval).records))
     }
 
     private func loadTarget(_ target: GenomicInterval, preservingPanContinuity: Bool, prefetchAfterLoad: Bool) -> Task<Void, Never>? {
@@ -778,7 +784,8 @@ public final class ViewerSession {
         let continuous = !suppressed && !presentation.isAlignmentSuppressed && previous?.hasSameReference(as: target) == true
             && (preservingPanContinuity || (previous!.start <= target.end && previous!.end >= target.start))
         let queryBAM = destinationInBAM && needsBAMRecords(for: target) ? bam : nil
-        let required = requiredInterval(for: target, showingAlignments: !suppressed)
+        let groups = coverageGroups(for: target, visible: target, width: viewportWidth)
+        let required = requiredInterval(for: target, showingAlignments: !suppressed, groups: groups)
         if prefetch.maximumBytes > 0 {
             regionalData.trimOptional(keeping: queryBAM == nil ? nil : required, recovery: lastSuccessfulCoverage,
                                       maximumBytes: prefetch.maximumBytes, chunkBases: prefetch.chunkBases)
@@ -792,8 +799,10 @@ public final class ViewerSession {
         next.referenceBases = nil
         next.isLoading = detail != nil || !available.missing.isEmpty
         next.isAlignmentSuppressed = suppressed
-        next.coverage = coverage(for: target, visible: target, records:
-            available.missing.contains { $0.distance(to: target) == 0 } ? nil : available.records)
+        next.coverage = groups.map { groups in
+            available.missing.contains { $0.distance(to: groups.interval) == 0 }
+                ? .loading(groups) : .ready(CoverageBars(groups: groups, records: available.records))
+        }
         displaySample(suppressed ? [] : RegionalData.visible(available.records, in: target),
                       in: &next, retaining: continuous ? presentation.alignments : [])
         if !continuous { next.verticalOffset = 0 }
@@ -883,8 +892,8 @@ public final class ViewerSession {
                 }
             }
             let target = presentation.target!
-            if case .loading? = presentation.coverage {
-                presentation.coverage = .ready(BaseDepths(in: target, records: records))
+            if case .loading(let groups)? = presentation.coverage {
+                presentation.coverage = .ready(CoverageBars(groups: groups, records: records))
             }
             displaySample(presentation.isAlignmentSuppressed ? [] : RegionalData.visible(records, in: target),
                           in: &presentation, retaining: presentation.alignments)
@@ -1020,8 +1029,12 @@ public final class ViewerSession {
         var restored = presentation
         restored.referenceBases = lastSuccessful?.referenceBases
         restored.target = lastSuccessful?.target
-        restored.coverage = restored.target.flatMap { coverage(for: $0, visible: $0,
-            records: lastSuccessfulCoverage == nil ? nil : lastSuccessfulRecords) }
+        restored.coverage = restored.target.flatMap { coverageGroups(for: $0, visible: $0, width: viewportWidth) }.map { groups in
+            guard let prior = lastSuccessfulCoverage, prior.start <= groups.interval.start, prior.end >= groups.interval.end else {
+                return .loading(groups)
+            }
+            return .ready(CoverageBars(groups: groups, records: lastSuccessfulRecords))
+        }
         restored.alignments = lastSuccessful?.alignments ?? []
         restored.rowCount = lastSuccessful?.rowCount ?? 0
         restored.verticalOffset = 0

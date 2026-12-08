@@ -7,8 +7,8 @@ BAI and CSI indexes beside the BAM and asks you to choose if it finds several.
 Enter a genomic interval such as `chr1:10,001-10,500` using a contig name from
 your file. To center the view on a base, enter a position such as
 `chr1:10,250` and press Return. The field shows the resulting interval.
-The jump keeps your zoom when the destination can show coverage, or readable
-letters with a reference alone. Otherwise it starts at readable nucleotide zoom.
+The jump keeps your zoom when the destination can show exact per-base coverage,
+or readable letters with a reference alone. Otherwise it starts at readable nucleotide zoom.
 
 The viewer draws alignments with standard CIGAR geometry and full
 soft clips. Scroll vertically to see more reads. If a region fails to load,
@@ -53,7 +53,13 @@ base. **Hidden by downsampling** and **Selected row outside view** identify
 an omitted record and a vertically scrolled-off row, respectively. The
 highlight returns when the same record comes back into view.
 
-While the track shows **Loading coverage…**, click a column to inspect its
+At wider zoom through 10,000 visible bases, each coverage bar shows the mean
+depth across a group of neighboring bases, including uncovered positions.
+Groups start at contig base 1. Partly visible groups keep their full mean, and
+the tallest visible mean sets the scale. This overview works with a BAM alone
+or with a compatible reference.
+
+While the per-base track shows **Loading coverage…**, click a column to inspect its
 coordinate. The panel fills in the counts as soon as that position is ready.
 The bars and scale appear together once the whole visible interval has been
 measured. A maximum of **0×** means every visible position has zero base depth.

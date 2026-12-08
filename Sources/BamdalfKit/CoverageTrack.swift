@@ -1,13 +1,42 @@
 import AppKit
 
-/// Exact aligned bases in a completed interval, before display sampling.
-struct BaseDepths {
-    let start: Int64
-    let values: [Int]
-    let maximum: Int
+/// Contig-anchored groups whose bars intersect the visible interval.
+struct CoverageGroups {
+    let interval: GenomicInterval
+    let size: Int64
 
-    init(in interval: GenomicInterval, records: [Alignment]) {
-        start = interval.start
+    static func groupSize(for target: GenomicInterval, width: Double) -> Int64? {
+        let span = target.end - target.start + 1
+        guard width >= 1, Double(span) <= width || span <= 10_000 else { return nil }
+        return Int64(ceil(Double(span) / width))
+    }
+
+    init?(target: GenomicInterval, visible: GenomicInterval, width: Double, contigLength: Int64) {
+        guard let size = Self.groupSize(for: target, width: width) else { return nil }
+        self.size = size
+        let start = visible.start - (visible.start - 1) % size
+        let remaining = size - 1 - (visible.end - 1) % size
+        interval = GenomicInterval(reference: target.reference, start: start,
+                                   end: visible.end + min(remaining, contigLength - visible.end))
+    }
+
+    var count: Int { Int((interval.end - interval.start) / size + 1) }
+
+    func baseOffsets(forGroup index: Int) -> Range<Int> {
+        let first = index * Int(size)
+        return first..<min(first + Int(size), Int(interval.end - interval.start + 1))
+    }
+}
+
+/// Mean aligned depth before display sampling. A group of one gives exact base depth.
+struct CoverageBars {
+    let groups: CoverageGroups
+    let means: [Double]
+    let maximum: Double
+
+    init(groups: CoverageGroups, records: [Alignment]) {
+        self.groups = groups
+        let interval = groups.interval
         var changes = Array(repeating: 0, count: Int(interval.end - interval.start + 1))
         for record in records {
             for segment in record.segments where segment.kind == .aligned && segment.sequence != nil {
@@ -18,26 +47,37 @@ struct BaseDepths {
                 if last < interval.end { changes[Int(last - interval.start) + 1] -= 1 }
             }
         }
+        var means: [Double] = []
+        means.reserveCapacity(groups.count)
         var depth = 0
-        var peak = 0
-        for index in changes.indices {
-            depth += changes[index]
-            changes[index] = depth
-            peak = max(peak, depth)
+        for group in 0..<groups.count {
+            let offsets = groups.baseOffsets(forGroup: group)
+            var total = 0
+            for index in offsets {
+                depth += changes[index]
+                total += depth
+            }
+            means.append(Double(total) / Double(offsets.count))
         }
-        values = changes
-        maximum = peak
+        self.means = means
+        maximum = means.max() ?? 0
+    }
+
+    var scaleLabel: String {
+        let number = maximum.formatted(.number.locale(Locale(identifier: "en_US_POSIX"))
+            .grouping(.never).precision(.fractionLength(0...2)))
+        return maximum > 0 && number == "0" ? "<0.01×" : number + "×"
     }
 }
 
 enum CoverageTrack {
-    case loading
-    case ready(BaseDepths)
+    case loading(CoverageGroups)
+    case ready(CoverageBars)
 
     var label: String {
         switch self {
         case .loading: "Loading coverage…"
-        case .ready(let depths): "\(depths.maximum)×"
+        case .ready(let bars): bars.scaleLabel
         }
     }
 }
@@ -77,15 +117,18 @@ final class GenomicCoverageView: GenomicTrackView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let coverage = presentation.coverage, let target = presentation.target,
-              let scale = target.referenceScale(in: bounds.width) else { return }
+              bounds.width > 0 else { return }
+        let scale = bounds.width / CGFloat(target.end - target.start + 1)
         NSColor.textBackgroundColor.setFill()
         dirtyRect.fill()
-        if case .ready(let depths) = coverage, depths.maximum > 0 {
+        if case .ready(let bars) = coverage, bars.maximum > 0 {
             NSColor.systemGray.setFill()
-            for (index, depth) in depths.values.enumerated() where depth > 0 {
-                let offset = CGFloat(depths.start - target.start) + CGFloat(index) - presentation.previewOffsetInBases
-                let height = (bounds.height - Self.legendHeight) * CGFloat(depth) / CGFloat(depths.maximum)
-                NSRect(x: offset * scale, y: 0, width: scale, height: height).fill()
+            for (index, mean) in bars.means.enumerated() where mean > 0 {
+                let offsets = bars.groups.baseOffsets(forGroup: index)
+                let start = bars.groups.interval.start + Int64(offsets.lowerBound)
+                let offset = CGFloat(start - target.start) - presentation.previewOffsetInBases
+                let height = (bounds.height - Self.legendHeight) * mean / bars.maximum
+                NSRect(x: offset * scale, y: 0, width: CGFloat(offsets.count) * scale, height: height).fill()
             }
         }
         (coverage.label as NSString).draw(at: NSPoint(x: 3, y: bounds.maxY - Self.legendHeight), withAttributes: [
