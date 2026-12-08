@@ -12,7 +12,7 @@ struct NativeCoverageOverviewTests {
         let gate = RegionGate()
         let session = ViewerSession(prefetch: .disabled, loadRegion: { file, interval in
             let records = try await file.alignments(in: interval)
-            if interval.end == 101 { await gate.pause(101) }
+            if interval.start <= 101, interval.end >= 101 { _ = await gate.pauseIfArmed(101) }
             return records
         })
         let viewer = try InspectionWindow(session: await files.openedSession(fixture: "overview-navigation", indexFormat: index, session: session))
@@ -27,8 +27,9 @@ struct NativeCoverageOverviewTests {
         try #require(track.bounds.width == 1_000 && track.accessibilityValue() as? String == "40×")
         // The original read covers 102 onward. After dragging 250 bases, the
         // destination's visible bases are measured, but group 101–110 still lacks 101.
+        await gate.arm(101)
         try viewer.drag(from: 2_352, to: 2_602, in: track)
-        await gate.waitFor(101)
+        try await gate.waitUntilPaused(101)
         #expect(viewer.hasLabel("chr1:102-10,101"))
         #expect(track.accessibilityValue() as? String == "Loading coverage…")
         func height(at x: Int) throws -> Int {
@@ -91,7 +92,7 @@ struct NativeCoverageOverviewTests {
         let viewer = try InspectionWindow(session: await files.openedSession(fixture: "overview-navigation", session: session))
         defer { viewer.window.close() }
         try viewer.typeInterval("chr1:15001-20000")
-        await gate.waitFor(1)
+        try await gate.waitUntilPaused(1)
         let superseded = session.submitInterval()
         let track = try viewer.coverageTrack()
         #expect(track.accessibilityValue() as? String == "Loading coverage…")
@@ -116,15 +117,22 @@ struct NativeCoverageOverviewTests {
         #expect(viewer.window.attachedSheet == nil)
     }
 
-    @Test
-    func requiredReadFailureRestoresTheOverviewAtTheCurrentWidth() async throws {
+    @Test(arguments: [false, true])
+    func requiredReadFailureRestoresTheOverviewAtTheCurrentWidth(widenDuringRecovery: Bool) async throws {
         let files = try FixtureFiles()
         defer { files.remove() }
         let gate = RegionGate()
-        let session = ViewerSession(prefetch: .disabled, loadRegion: { file, interval in
+        let session = ViewerSession(loadRegion: { file, interval in
             if interval.start > 15_000 { await gate.pause(1) }
-            return try await file.alignments(in: interval)
-        }, alignmentVisibilityLimit: 500)
+            let records = try await file.alignments(in: interval)
+            if interval.start <= 109, interval.end >= 109, await gate.pauseIfArmed(109) {
+                throw RegionalLoadError(interval: interval, message: "Recovery edge read failed")
+            }
+            return records
+        }, alignmentVisibilityLimit: 500, loadPrefetchRegion: { file, interval, budget in
+            _ = await gate.pauseIfArmed(3)
+            return try await file.alignments(in: interval, budget: budget)
+        })
         let viewer = try InspectionWindow(session: await files.openedSession(fixture: "missing-cigar", session: session))
         defer {
             if let sheet = viewer.window.attachedSheet { viewer.window.endSheet(sheet) }
@@ -136,13 +144,31 @@ struct NativeCoverageOverviewTests {
         let track = try viewer.coverageTrack()
         try #require(track.bounds.width == 1_200 && track.accessibilityValue() as? String == "1×")
         try viewer.typeInterval("tiny:16801-17200")
-        await gate.waitFor(1)
+        try await gate.waitUntilPaused(1)
         #expect(track.accessibilityValue() as? String == "Loading coverage…")
         // The destination still has individual columns, but restoring at this width
         // now needs the offscreen base 109 in the first two-base group.
         viewer.window.setContentSize(NSSize(width: 640, height: 400))
         viewer.workspace.layoutSubtreeIfNeeded()
+        if widenDuringRecovery { await gate.arm(109) }
         await gate.release(1)
+        if widenDuringRecovery {
+            try await gate.waitUntilPaused(109)
+            await gate.arm(3)
+            let down = try viewer.event(.leftMouseDown, position: 17_000, in: track)
+            let drag = try viewer.event(.leftMouseDragged, position: 17_005, in: track)
+            let up = try viewer.event(.leftMouseUp, position: 17_000, in: track)
+            track.mouseDown(with: down)
+            track.mouseDragged(with: drag)
+            // Give the native drag preview an opportunity to launch optional reads.
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(await gate.count(3) == 0)
+            await gate.release(3)
+            track.mouseUp(with: up)
+            viewer.window.setContentSize(NSSize(width: 1_232, height: 400))
+            viewer.workspace.layoutSubtreeIfNeeded()
+            await gate.release(109)
+        }
         try await viewer.waitForRegion()
         #expect(viewer.window.attachedSheet != nil)
         #expect(viewer.hasLabel("tiny:110-1,309"))
