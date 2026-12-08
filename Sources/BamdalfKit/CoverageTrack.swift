@@ -22,9 +22,20 @@ struct CoverageGroups {
 
     var count: Int { Int((interval.end - interval.start) / size + 1) }
 
+    func index(containing base: Int64) -> Int? {
+        guard interval.start <= base, base <= interval.end else { return nil }
+        return Int((base - interval.start) / size)
+    }
+
     func baseOffsets(forGroup index: Int) -> Range<Int> {
         let first = index * Int(size)
         return first..<min(first + Int(size), Int(interval.end - interval.start + 1))
+    }
+
+    func genomicInterval(forGroup index: Int) -> GenomicInterval {
+        let offsets = baseOffsets(forGroup: index)
+        return GenomicInterval(reference: interval.reference, start: interval.start + Int64(offsets.lowerBound),
+                               end: interval.start + Int64(offsets.upperBound - 1))
     }
 }
 
@@ -64,14 +75,8 @@ struct CoverageBars {
     }
 
     func group(at base: Int64) -> MeasuredCoverageGroup? {
-        let interval = groups.interval
-        guard interval.start <= base, base <= interval.end else { return nil }
-        let index = Int((base - interval.start) / groups.size)
-        let offsets = groups.baseOffsets(forGroup: index)
-        let start = interval.start + Int64(offsets.lowerBound)
-        let end = interval.start + Int64(offsets.upperBound - 1)
-        return MeasuredCoverageGroup(interval: GenomicInterval(reference: interval.reference, start: start, end: end),
-                                     mean: means[index])
+        guard let index = groups.index(containing: base) else { return nil }
+        return MeasuredCoverageGroup(interval: groups.genomicInterval(forGroup: index), mean: means[index])
     }
 }
 
@@ -128,9 +133,9 @@ final class GenomicCoverageView: GenomicTrackView {
 
     override func inspectionAction(at point: NSPoint) -> (() -> Void)? {
         guard let coverage = presentation.coverage, let target = presentation.target else { return nil }
-        let scale = bounds.width / CGFloat(target.end - target.start + 1)
-        let base = target.start + Int64(point.x / scale)
-        if scale >= 1, let inspect {
+        let span = CGFloat(target.end - target.start + 1)
+        let base = target.start + Int64(point.x * span / bounds.width)
+        if bounds.width >= span, let inspect {
             return { inspect(GenomicInterval(reference: target.reference, start: base, end: base)) }
         }
         guard case .ready(let bars) = coverage, let group = bars.group(at: base), let inspectGroup else { return nil }
@@ -146,11 +151,10 @@ final class GenomicCoverageView: GenomicTrackView {
         if case .ready(let bars) = coverage, bars.maximum > 0 {
             NSColor.systemGray.setFill()
             for (index, mean) in bars.means.enumerated() where mean > 0 {
-                let offsets = bars.groups.baseOffsets(forGroup: index)
-                let start = bars.groups.interval.start + Int64(offsets.lowerBound)
-                let offset = CGFloat(start - target.start) - presentation.previewOffsetInBases
+                let interval = bars.groups.genomicInterval(forGroup: index)
+                let offset = CGFloat(interval.start - target.start) - presentation.previewOffsetInBases
                 let height = (bounds.height - Self.legendHeight) * mean / bars.maximum
-                NSRect(x: offset * scale, y: 0, width: CGFloat(offsets.count) * scale, height: height).fill()
+                NSRect(x: offset * scale, y: 0, width: CGFloat(interval.end - interval.start + 1) * scale, height: height).fill()
             }
         }
         (coverage.label as NSString).draw(at: NSPoint(x: 3, y: bounds.maxY - Self.legendHeight), withAttributes: [

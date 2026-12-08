@@ -84,6 +84,24 @@ struct NativeCoverageOverviewTests {
         #expect(marked == [16, 17])
     }
 
+    @Test
+    func sharedColumnBoundarySelectsTheGroupStartingAtThePointer() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try await InspectionWindow(files: files)
+        defer { viewer.window.close() }
+        try await viewer.enterInterval("tiny:1-904")
+        let track = try viewer.coverageTrack()
+        try #require(track.bounds.width == 608)
+        // A quarter of 904 bases is exactly 226 bases, or 152 screen points.
+        // Start from base 1's center so both clicks land at exact point coordinates.
+        let firstCenter = 0.5 * 608 / 904
+        try viewer.click(1, in: track, xOffset: 151.5 - firstCenter)
+        try await viewer.expectPanel("tiny:225-226", "Mean depth 0×")
+        try viewer.click(1, in: track, xOffset: 152 - firstCenter)
+        try await viewer.expectPanel("tiny:227-228", "Mean depth 0×")
+    }
+
     @Test(arguments: ["bai", "csi"])
     func panRevealsTheCompleteEdgeGroupAndItsFinalScale(index: String) async throws {
         let files = try FixtureFiles()
