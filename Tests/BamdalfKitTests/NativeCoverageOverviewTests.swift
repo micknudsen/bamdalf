@@ -36,6 +36,21 @@ struct NativeCoverageOverviewTests {
         }
     }
 
+    @Test(arguments: [1_000, 20_000])
+    func overviewLimitIsIndependentOfTheAlignmentLimit(alignmentLimit: Int64) async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let session = ViewerSession(alignmentVisibilityLimit: alignmentLimit)
+        let viewer = try InspectionWindow(session: await files.openedSession(fixture: "zoom", session: session))
+        defer { viewer.window.close() }
+        try await viewer.enterInterval("tiny:1-10000")
+        let track = try viewer.coverageTrack()
+        // 608 points give 17-base groups. Groups 987–1003 and 1004–1020 contain five and nine observations.
+        #expect(track.accessibilityValue() as? String == "0.53×")
+        try await viewer.enterInterval("tiny:1-10001")
+        #expect(track.isHidden)
+    }
+
     @Test(arguments: ["bai", "csi"])
     func renderedMeansIncludeClippedBasesAndTheShortFinalGroup(index: String) async throws {
         let files = try FixtureFiles()
@@ -51,8 +66,8 @@ struct NativeCoverageOverviewTests {
             try await viewer.enterInterval("tiny:101-1700")
             let track = try viewer.coverageTrack()
             #expect(track.bounds.width == 608)
-            // inspection.sam has 100 one-base reads at 100. Only bases 101–102
-            // of that group are onscreen. Ten eligible reads at 200 give one tenth its height.
+            // inspection.sam has 100 one-base alignments at 100. Only bases 101–102
+            // of that group are onscreen. Ten eligible alignments at 200 give one tenth its height.
             #expect(track.accessibilityValue() as? String == "33.33×")
             func plottedHeights(at columns: [Int]) throws -> [Int] {
                 let image = try renderTrackBitmap(in: track, window: viewer.window, height: 54)

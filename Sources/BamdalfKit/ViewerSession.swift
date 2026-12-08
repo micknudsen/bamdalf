@@ -751,12 +751,12 @@ public final class ViewerSession {
     }
 
     private func needsBAMRecords(for target: GenomicInterval) -> Bool {
-        target.end - target.start + 1 <= alignmentVisibilityLimit || target.referenceScale(in: viewportWidth) != nil
+        target.end - target.start + 1 <= alignmentVisibilityLimit || CoverageGroups.groupSize(for: target, width: viewportWidth) != nil
     }
 
     private func coverageGroups(for target: GenomicInterval, visible: GenomicInterval, width: Double) -> CoverageGroups? {
         guard let contig = bam?.references.contig(named: target.reference) else { return nil }
-        return CoverageGroups(target: target, visible: visible, width: width, contigLength: contig.length, overviewLimit: alignmentVisibilityLimit)
+        return CoverageGroups(target: target, visible: visible, width: width, contigLength: contig.length)
     }
 
     private func refreshLoadingCoverage() {

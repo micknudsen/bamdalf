@@ -5,14 +5,26 @@ struct CoverageGroups {
     let interval: GenomicInterval
     let size: Int64
 
-    init?(target: GenomicInterval, visible: GenomicInterval, width: Double, contigLength: Int64, overviewLimit: Int64) {
+    static func groupSize(for target: GenomicInterval, width: Double) -> Int64? {
         let span = target.end - target.start + 1
-        guard width >= 1, Double(span) <= width || span <= overviewLimit else { return nil }
-        size = Int64(ceil(Double(span) / width))
+        guard width >= 1, Double(span) <= width || span <= 10_000 else { return nil }
+        return Int64(ceil(Double(span) / width))
+    }
+
+    init?(target: GenomicInterval, visible: GenomicInterval, width: Double, contigLength: Int64) {
+        guard let size = Self.groupSize(for: target, width: width) else { return nil }
+        self.size = size
         let start = visible.start - (visible.start - 1) % size
         let remaining = size - 1 - (visible.end - 1) % size
         interval = GenomicInterval(reference: target.reference, start: start,
                                    end: visible.end + min(remaining, contigLength - visible.end))
+    }
+
+    var count: Int { Int((interval.end - interval.start) / size + 1) }
+
+    func baseOffsets(forGroup index: Int) -> Range<Int> {
+        let first = index * Int(size)
+        return first..<min(first + Int(size), Int(interval.end - interval.start + 1))
     }
 }
 
@@ -35,18 +47,17 @@ struct CoverageBars {
                 if last < interval.end { changes[Int(last - interval.start) + 1] -= 1 }
             }
         }
-        let size = Int(groups.size)
         var means: [Double] = []
-        means.reserveCapacity((changes.count - 1) / size + 1)
+        means.reserveCapacity(groups.count)
         var depth = 0
-        for first in stride(from: 0, to: changes.count, by: size) {
-            let count = min(size, changes.count - first)
+        for group in 0..<groups.count {
+            let offsets = groups.baseOffsets(forGroup: group)
             var total = 0
-            for index in first..<(first + count) {
+            for index in offsets {
                 depth += changes[index]
                 total += depth
             }
-            means.append(Double(total) / Double(count))
+            means.append(Double(total) / Double(offsets.count))
         }
         self.means = means
         maximum = means.max() ?? 0
@@ -113,11 +124,11 @@ final class GenomicCoverageView: GenomicTrackView {
         if case .ready(let bars) = coverage, bars.maximum > 0 {
             NSColor.systemGray.setFill()
             for (index, mean) in bars.means.enumerated() where mean > 0 {
-                let start = bars.groups.interval.start + Int64(index) * bars.groups.size
-                let count = min(bars.groups.size, bars.groups.interval.end - start + 1)
+                let offsets = bars.groups.baseOffsets(forGroup: index)
+                let start = bars.groups.interval.start + Int64(offsets.lowerBound)
                 let offset = CGFloat(start - target.start) - presentation.previewOffsetInBases
                 let height = (bounds.height - Self.legendHeight) * mean / bars.maximum
-                NSRect(x: offset * scale, y: 0, width: CGFloat(count) * scale, height: height).fill()
+                NSRect(x: offset * scale, y: 0, width: CGFloat(offsets.count) * scale, height: height).fill()
             }
         }
         (coverage.label as NSString).draw(at: NSPoint(x: 3, y: bounds.maxY - Self.legendHeight), withAttributes: [
