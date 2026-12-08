@@ -6,6 +6,152 @@ import Testing
 @Suite(.serialized)
 struct NativeCoverageOverviewTests {
     @Test(arguments: ["bai", "csi"])
+    func panRevealsTheCompleteEdgeGroupAndItsFinalScale(index: String) async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let gate = RegionGate()
+        let session = ViewerSession(prefetch: .disabled, loadRegion: { file, interval in
+            let records = try await file.alignments(in: interval)
+            if interval.end == 101 { await gate.pause(101) }
+            return records
+        })
+        let viewer = try InspectionWindow(session: await files.openedSession(fixture: "overview-navigation", indexFormat: index, session: session))
+        defer { viewer.window.close() }
+        if index == "csi" {
+            await session.openReference(try files.reference("paired.bref", fasta: ">chr1\n" + String(repeating: "A", count: 30_000)))
+        }
+        viewer.window.setContentSize(NSSize(width: 1_032, height: 400))
+        viewer.workspace.layoutSubtreeIfNeeded()
+        try await viewer.enterInterval("chr1:352-10351")
+        let track = try viewer.coverageTrack()
+        try #require(track.bounds.width == 1_000 && track.accessibilityValue() as? String == "40×")
+        // The original read covers 102 onward. After dragging 250 bases, the
+        // destination's visible bases are measured, but group 101–110 still lacks 101.
+        try viewer.drag(from: 2_352, to: 2_602, in: track)
+        await gate.waitFor(101)
+        #expect(viewer.hasLabel("chr1:102-10,101"))
+        #expect(track.accessibilityValue() as? String == "Loading coverage…")
+        func height(at x: Int) throws -> Int {
+            let frame = try renderTrackBitmap(in: track, window: viewer.window, height: 54)
+            return (14..<54).filter { frame.colorAt(x: x, y: $0) != frame.colorAt(x: 10, y: $0) }.count
+        }
+        #expect(try height(at: 0) == 0)
+        #expect(try height(at: 90) == 0)
+        // Capture each distinct chart state presented in the window from this point,
+        // including the very first frame with any bars.
+        let render = session.onPresentationChange
+        var labels: [String] = []
+        var firstChart: [Int]?
+        session.onPresentationChange = {
+            render?()
+            guard let label = track.accessibilityValue() as? String else { return }
+            if labels.last != label { labels.append(label) }
+            if label != "Loading coverage…", firstChart == nil {
+                firstChart = try? [height(at: 0), height(at: 90)]
+            }
+        }
+        await gate.release(101)
+        try await viewer.waitForRegion()
+        session.onPresentationChange = render
+        // 250 reads cover eight of ten bases. The other peak is 40 throughout its group.
+        #expect(labels.filter { $0 != "Loading coverage…" } == ["200×"])
+        #expect(firstChart == [40, 8])
+        try viewer.drag(from: 2_000, to: 1_999, in: track)
+        try await viewer.waitForRegion()
+        #expect(viewer.hasLabel("chr1:103-10,102"))
+        #expect(track.accessibilityValue() as? String == "200×")
+        #expect(try height(at: 0) == 40)
+        #expect(try height(at: 90) == 8)
+        try viewer.click(2_000, in: track, count: 2)
+        try await viewer.waitForRegion()
+        #expect(viewer.hasLabel("chr1:1-5,000"))
+        #expect(track.accessibilityValue() as? String == "250×")
+        try viewer.click(2_000, in: track, modifiers: .option)
+        try await viewer.waitForRegion()
+        #expect(viewer.hasLabel("chr1:1-10,000"))
+        #expect(track.accessibilityValue() as? String == "200×")
+        try await viewer.enterInterval("chr1:1-5000")
+        try viewer.typeInterval("chr1:20000")
+        try await viewer.waitForRegion()
+        #expect(try viewer.intervalField.stringValue == "chr1:19,938-20,062")
+        #expect(viewer.hasLabel("chr1:19,938-20,062"))
+        #expect(track.accessibilityValue() as? String == "0×")
+    }
+
+    @Test
+    func newerOverviewSurvivesALateReadAndResizesToExactDepth() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let gate = RegionGate()
+        let session = ViewerSession(prefetch: .disabled, loadRegion: { file, interval in
+            let records = try await file.alignments(in: interval)
+            if interval.start > 10_000 { await gate.pause(1) }
+            return records
+        })
+        let viewer = try InspectionWindow(session: await files.openedSession(fixture: "overview-navigation", session: session))
+        defer { viewer.window.close() }
+        try viewer.typeInterval("chr1:15001-20000")
+        await gate.waitFor(1)
+        let superseded = session.submitInterval()
+        let track = try viewer.coverageTrack()
+        #expect(track.accessibilityValue() as? String == "Loading coverage…")
+        try await viewer.enterInterval("chr1:110-1109")
+        #expect(track.bounds.width == 608)
+        // Base 109 is uncovered and base 110 is 250×. Their group is 125×.
+        #expect(track.accessibilityValue() as? String == "125×")
+        let before = try renderTrackBitmap(in: track, window: viewer.window, height: 54)
+        #expect(before.colorAt(x: 0, y: 14) != before.colorAt(x: 4, y: 14))
+        await gate.release(1)
+        await superseded?.value
+        #expect(viewer.hasLabel("chr1:110-1,109"))
+        #expect(track.accessibilityValue() as? String == "125×")
+        let after = try renderTrackBitmap(in: track, window: viewer.window, height: 54)
+        #expect(before.representation(using: .png, properties: [:]) == after.representation(using: .png, properties: [:]))
+        viewer.window.setContentSize(NSSize(width: 1_032, height: 400))
+        viewer.workspace.layoutSubtreeIfNeeded()
+        try await viewer.waitForRegion()
+        #expect(track.bounds.width == 1_000 && track.accessibilityValue() as? String == "250×")
+        let exact = try renderTrackBitmap(in: track, window: viewer.window, height: 54)
+        #expect(exact.colorAt(x: 0, y: 14) != exact.colorAt(x: 1, y: 14))
+        #expect(viewer.window.attachedSheet == nil)
+    }
+
+    @Test
+    func requiredReadFailureRestoresTheOverviewAtTheCurrentWidth() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let gate = RegionGate()
+        let session = ViewerSession(prefetch: .disabled, loadRegion: { file, interval in
+            if interval.start > 15_000 { await gate.pause(1) }
+            return try await file.alignments(in: interval)
+        }, alignmentVisibilityLimit: 500)
+        let viewer = try InspectionWindow(session: await files.openedSession(fixture: "missing-cigar", session: session))
+        defer {
+            if let sheet = viewer.window.attachedSheet { viewer.window.endSheet(sheet) }
+            viewer.window.close()
+        }
+        viewer.window.setContentSize(NSSize(width: 1_232, height: 400))
+        viewer.workspace.layoutSubtreeIfNeeded()
+        try await viewer.enterInterval("tiny:110-1309")
+        let track = try viewer.coverageTrack()
+        try #require(track.bounds.width == 1_200 && track.accessibilityValue() as? String == "1×")
+        try viewer.typeInterval("tiny:16801-17200")
+        await gate.waitFor(1)
+        #expect(track.accessibilityValue() as? String == "Loading coverage…")
+        // The destination still has individual columns, but restoring at this width
+        // now needs the offscreen base 109 in the first two-base group.
+        viewer.window.setContentSize(NSSize(width: 640, height: 400))
+        viewer.workspace.layoutSubtreeIfNeeded()
+        await gate.release(1)
+        try await viewer.waitForRegion()
+        #expect(viewer.window.attachedSheet != nil)
+        #expect(viewer.hasLabel("tiny:110-1,309"))
+        #expect(track.accessibilityValue() as? String == "1×")
+        let image = try renderTrackBitmap(in: track, window: viewer.window, height: 54)
+        #expect(image.colorAt(x: 0, y: 14) != image.colorAt(x: 4, y: 14))
+    }
+
+    @Test(arguments: ["bai", "csi"])
     func coverageFollowsTheLogicalWidthAndTenKilobaseLimit(index: String) async throws {
         let files = try FixtureFiles()
         defer { files.remove() }

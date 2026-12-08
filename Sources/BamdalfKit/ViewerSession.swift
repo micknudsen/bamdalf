@@ -907,6 +907,23 @@ public final class ViewerSession {
             trimOptional()
             startPrefetch(rollingFrom: prefetchMotionOrigin)
         case .failure(let error):
+            // A resize while the destination was loading can expose new members of
+            // an edge group in the view being restored.
+            if let bam, let target = lastSuccessful?.target,
+               let groups = coverageGroups(for: target, visible: target, width: viewportWidth) {
+                let prior = lastSuccessfulCoverage
+                let gaps = prior.map { groups.interval.subtracting($0) } ?? [groups.interval]
+                if !gaps.isEmpty {
+                    regionalTask = Task {
+                        guard regionalRequestID == requestID else { return }
+                        await extendRecoveryCoverage(to: groups.interval, gaps: gaps, from: bam, requestID: requestID)
+                        let remaining = completeRegionalLoad(result, requestID: requestID, generation: generation,
+                            initialScrollGeneration: initialScrollGeneration, continuous: continuous)
+                        await remaining?.value
+                    }
+                    return regionalTask
+                }
+            }
             if let bundle = selectedReference, let prior = lastSuccessful, let target = prior.target,
                prior.referenceBases == nil, target.referenceScale(in: viewportWidth) != nil {
                 if target != error.interval {
@@ -1018,6 +1035,28 @@ public final class ViewerSession {
         return low
     }
 
+    private func extendRecoveryCoverage(to interval: GenomicInterval, gaps: [GenomicInterval],
+                                        from bam: BAMFile, requestID: UUID) async {
+        var records = lastSuccessfulRecords
+        do {
+            for gap in gaps {
+                let available = regionalData.available(for: gap)
+                records += available.records
+                for missing in available.missing {
+                    records += try await loadRegion(bam, missing)
+                    guard regionalRequestID == requestID else { return }
+                }
+            }
+            let measured = GenomicInterval(reference: interval.reference,
+                start: min(lastSuccessfulCoverage?.start ?? interval.start, interval.start),
+                end: max(lastSuccessfulCoverage?.end ?? interval.end, interval.end))
+            lastSuccessfulRecords = RegionalData.eligible(records, for: measured)
+            lastSuccessfulCoverage = measured
+        } catch {
+            if regionalRequestID == requestID { discardRecovery() }
+        }
+    }
+
     private func discardRecovery() {
         lastSuccessful = nil
         lastSuccessfulInspection = nil
@@ -1030,10 +1069,7 @@ public final class ViewerSession {
         restored.referenceBases = lastSuccessful?.referenceBases
         restored.target = lastSuccessful?.target
         restored.coverage = restored.target.flatMap { coverageGroups(for: $0, visible: $0, width: viewportWidth) }.map { groups in
-            guard let prior = lastSuccessfulCoverage, prior.start <= groups.interval.start, prior.end >= groups.interval.end else {
-                return .loading(groups)
-            }
-            return .ready(CoverageBars(groups: groups, records: lastSuccessfulRecords))
+            .ready(CoverageBars(groups: groups, records: lastSuccessfulRecords))
         }
         restored.alignments = lastSuccessful?.alignments ?? []
         restored.rowCount = lastSuccessful?.rowCount ?? 0
