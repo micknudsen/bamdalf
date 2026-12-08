@@ -1,6 +1,6 @@
 # Future functionality
 
-Updated 2026-12-04. The items below describe planned and deferred development.
+Updated 2026-12-08. The items below describe planned and deferred development.
 Their order does not imply priority or approval for implementation. Decision
 identifiers refer to the [first milestone design](design.md).
 
@@ -25,11 +25,17 @@ The [single-position navigation design](single-position-navigation-design.md)
 describes interval-field navigation to a base. Entering a contig and position
 centers the view at a zoom appropriate to that destination. Clicking a coverage column opens depth inspection.
 
+The [wider coverage design](wider-coverage-design.md) was confirmed on
+2026-12-08 as the next feature for implementation. It extends the overview
+through 10,000 visible bases. Each bar shows mean depth across its bases,
+including those with zero depth. The design includes the reviewed mockups
+and the planned pan benchmark against v0.4.1.
+
 ## Deferred features
 
 ### Data and sequencing workflows
 
-- Coverage overviews at wider zoom levels and additional tracks remain deferred.
+- Additional tracks remain deferred.
 - Reference-associated annotations, potentially imported from GTF, are a future
   extension of the reference bundle; loading/rendering them is outside the
   reference milestone.

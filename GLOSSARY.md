@@ -60,6 +60,10 @@ Overlapping mates can each contribute a base. Deletions and reference skips have
 **Coverage track**:
 A display of base depth across a genomic interval.
 
+**Coverage overview**:
+A view of the coverage track in which each bar shows the mean base depth
+across neighboring positions, including positions with zero depth.
+
 **Query template**:
 The originating sequenced fragment whose segments can yield mate and supplementary alignment records.
 _Avoid_: Read group, which identifies sequencing metadata rather than one fragment.
