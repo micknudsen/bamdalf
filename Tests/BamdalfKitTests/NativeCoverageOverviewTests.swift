@@ -51,8 +51,12 @@ struct NativeCoverageOverviewTests {
         try await viewer.waitForRegion()
         #expect(track.accessibilityValue() as? String == "200×")
         let complete = try renderTrackBitmap(in: track, window: viewer.window, height: 54)
-        // The second peak (40×) is eight of the forty plot points tall.
-        #expect((14..<54).filter { complete.colorAt(x: 90, y: $0) != complete.colorAt(x: 10, y: $0) }.count == 8)
+        // Group 1001–1010 spans x=89.6..<90.6. Check its full pixel footprint
+        // since AppKit can rasterize a fractional one-point bar into either column.
+        let peakRows = (14..<54).filter { y in
+            (89...90).contains { x in complete.colorAt(x: x, y: y) != complete.colorAt(x: 10, y: y) }
+        }
+        #expect(peakRows.count == 8)
     }
 
     @Test
