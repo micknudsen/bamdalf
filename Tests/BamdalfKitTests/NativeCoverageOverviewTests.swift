@@ -13,14 +13,16 @@ struct NativeCoverageOverviewTests {
         return viewer
     }
 
-    @Test
-    func clippedGroupBecomesMeasuredWhileTheChartIsStillLoading() async throws {
+    @Test(arguments: [NSScroller.Style.overlay, .legacy])
+    func clippedGroupBecomesMeasuredWhileTheChartIsStillLoading(scrollerStyle: NSScroller.Style) async throws {
         let files = try FixtureFiles()
         defer { files.remove() }
+        // A 9,500-base viewport keeps ten bases per bar with either scroller style.
+        let target = GenomicInterval(reference: "chr1", start: 105, end: 9_604)
         let gate = RegionGate()
         let session = ViewerSession(prefetch: .disabled, loadRegion: { file, interval in
-            if interval.start <= 10_000 && interval.end >= 10_000 {
-                return try await file.heldAlignments(in: interval, gate: gate, key: 10_000)
+            if interval.start <= target.end && interval.end >= target.end {
+                return try await file.heldAlignments(in: interval, gate: gate, key: target.end)
             }
             let records = try await file.alignments(in: interval)
             if interval.start <= 101 && interval.end >= 101 { _ = await gate.pauseIfArmed(101) }
@@ -29,10 +31,9 @@ struct NativeCoverageOverviewTests {
         let viewer = try await overviewWindow(files, session: session)
         defer { viewer.window.close() }
         await gate.arm(101)
-        try viewer.typeInterval("chr1:105-10104")
-        try await gate.waitUntilPaused(10_000)
+        try viewer.typeInterval(target.formatted)
+        try await gate.waitUntilPaused(target.end)
         let track = try viewer.coverageTrack()
-        try #require(track.bounds.width == 1_000)
         let empty = try renderTrackBitmap(in: track, window: viewer.window, height: 54)
         #expect(track.accessibilityValue() as? String == "Loading coverage…")
         try viewer.click(105, in: track, y: 1)
@@ -47,14 +48,17 @@ struct NativeCoverageOverviewTests {
         #expect(track.accessibilityValue() as? String == "Loading coverage…")
         let measured = try renderTrackBitmap(in: track, window: viewer.window, height: 54)
         #expect(measured.representation(using: .png, properties: [:]) == pending.representation(using: .png, properties: [:]))
-        await gate.release(10_000)
+        viewer.scroll.scrollerStyle = scrollerStyle
+        await gate.release(target.end)
         try await viewer.waitForRegion()
         #expect(track.accessibilityValue() as? String == "200×")
         let complete = try renderTrackBitmap(in: track, window: viewer.window, height: 54)
-        // Group 1001–1010 spans x=89.6..<90.6. Check its full pixel footprint
-        // since AppKit can rasterize a fractional one-point bar into either column.
+        // Check every pixel touched by group 1001–1010 at the rendered width.
+        let pointsPerBase = track.bounds.width / CGFloat(target.end - target.start + 1)
+        let firstPixel = Int(floor(CGFloat(1_001 - target.start) * pointsPerBase))
+        let endPixel = Int(ceil(CGFloat(1_011 - target.start) * pointsPerBase))
         let peakRows = (14..<54).filter { y in
-            (89...90).contains { x in complete.colorAt(x: x, y: y) != complete.colorAt(x: 10, y: y) }
+            (firstPixel..<endPixel).contains { x in complete.colorAt(x: x, y: y) != complete.colorAt(x: 10, y: y) }
         }
         #expect(peakRows.count == 8)
     }
