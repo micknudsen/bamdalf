@@ -29,4 +29,8 @@ uint32_t bamdalf_record_cigar_count(const bamdalf_query *query);
 uint32_t bamdalf_record_cigar(const bamdalf_query *query, uint32_t operation);
 int32_t bamdalf_record_sequence_length(const bamdalf_query *query);
 char bamdalf_record_base(const bamdalf_query *query, int32_t base);
+typedef struct bamdalf_vcf bamdalf_vcf;
+bamdalf_vcf *bamdalf_vcf_open(const char *vcf_path, const char *index_path,
+                              char *error, size_t capacity, int *index_failed, int *empty);
+void bamdalf_vcf_close(bamdalf_vcf *vcf_file);
 #endif

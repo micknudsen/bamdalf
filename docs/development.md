@@ -60,6 +60,14 @@ Use **File → Open BAM…** / **Command-O** to select a local BAM. The app disc
 explicit choice. Canceling or failing a replacement preserves the open session.
 An index failure identifies the selected file without trying another index.
 
+With a BAM or reference open, choose **File → Open VCF…** to attach a
+coordinate-sorted, BGZF-compressed VCF at the current interval. For
+`panel.vcf.gz`, the viewer looks for `panel.vcf.gz.tbi` and
+`panel.vcf.gz.csi` beside the file. If both exist, choose an index in the
+sheet. The header shows the selected VCF filename. A header-only file displays
+**No records in this VCF**. Opening another VCF replaces the callset after
+the new file opens successfully. **File → Close VCF** removes the callset.
+
 Use **File → Create Reference…** with or without a BAM to open one creation
 form. Enter **Bundle name** and a local, uncompressed **FASTA** path, or use
 **Browse…**. An untouched name follows the FASTA filename without its final

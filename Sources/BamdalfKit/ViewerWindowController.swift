@@ -7,6 +7,9 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
     let session: ViewerSession
     private let message = WorkspaceMessage(labelWithString: "")
     private let referenceField = NSTextField()
+    private let vcfName = NSTextField(labelWithString: "")
+    private let variantMessage = NSTextField(labelWithString: "No records in this VCF")
+    private let variantHeight: NSLayoutConstraint
     private let intervalField = NSTextField()
     private let panLeftButton = NSButton()
     private let panRightButton = NSButton()
@@ -32,7 +35,7 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
     private var indexAlert: NSAlert?
 
     public typealias PresentReferencePanel = @MainActor (NSSavePanel, NSWindow, @escaping @MainActor (URL?) -> Void) -> Void
-    let presentReferencePanel: PresentReferencePanel
+    private let presentFilePanel: PresentReferencePanel
 
     public init(session: ViewerSession, referenceCreation: ReferenceCreationController? = nil, presentReferencePanel: @escaping PresentReferencePanel = { panel, window, complete in
         panel.beginSheetModal(for: window) { response in
@@ -42,8 +45,9 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         }
     }) {
         self.referenceCreation = referenceCreation ?? ReferenceCreationController(presentPanel: presentReferencePanel)
-        self.presentReferencePanel = presentReferencePanel
+        self.presentFilePanel = presentReferencePanel
         self.session = session
+        variantHeight = variantMessage.heightAnchor.constraint(equalToConstant: 0)
         referenceRowHeight = referenceRow.heightAnchor.constraint(equalToConstant: 0)
         coverageHeight = coverage.heightAnchor.constraint(equalToConstant: 0)
         let window = NSWindow(
@@ -110,6 +114,17 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
             referenceField.widthAnchor.constraint(greaterThanOrEqualToConstant: 132),
             referenceField.widthAnchor.constraint(lessThanOrEqualToConstant: 220),
             preferredReferenceWidth, preferredIntervalWidth,
+        ])
+        vcfName.lineBreakMode = .byTruncatingMiddle
+        vcfName.usesSingleLineMode = true
+        vcfName.alignment = .right
+        vcfName.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        vcfName.translatesAutoresizingMaskIntoConstraints = false
+        workspace.addSubview(vcfName)
+        NSLayoutConstraint.activate([
+            vcfName.leadingAnchor.constraint(greaterThanOrEqualTo: referenceField.trailingAnchor, constant: 8),
+            vcfName.trailingAnchor.constraint(equalTo: workspace.trailingAnchor, constant: -16),
+            vcfName.centerYAnchor.constraint(equalTo: intervalField.centerYAnchor),
         ])
         for (button, symbol, label, action) in [
             (panLeftButton, "arrow.left", "Pan left", #selector(panLeft(_:))),
@@ -180,12 +195,22 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
             referenceRow.topAnchor.constraint(equalTo: ruler.bottomAnchor),
             referenceRowHeight,
         ])
+        variantMessage.setAccessibilityLabel("Variant track")
+        variantMessage.textColor = .secondaryLabelColor
+        variantMessage.translatesAutoresizingMaskIntoConstraints = false
+        workspace.addSubview(variantMessage)
+        NSLayoutConstraint.activate([
+            variantMessage.leadingAnchor.constraint(equalTo: ruler.leadingAnchor),
+            variantMessage.trailingAnchor.constraint(equalTo: ruler.trailingAnchor),
+            variantMessage.topAnchor.constraint(equalTo: referenceRow.bottomAnchor),
+            variantHeight,
+        ])
         coverage.translatesAutoresizingMaskIntoConstraints = false
         workspace.addSubview(coverage)
         NSLayoutConstraint.activate([
             coverage.leadingAnchor.constraint(equalTo: ruler.leadingAnchor),
             coverage.trailingAnchor.constraint(equalTo: ruler.trailingAnchor),
-            coverage.topAnchor.constraint(equalTo: referenceRow.bottomAnchor),
+            coverage.topAnchor.constraint(equalTo: variantMessage.bottomAnchor),
             coverageHeight,
         ])
         alignmentScroll.hasHorizontalScroller = false
@@ -272,6 +297,10 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         switch menuItem.action {
         case #selector(openBAM(_:)), #selector(openReference(_:)):
             return canManageFiles
+        case #selector(openVCF(_:)):
+            return canManageFiles && session.presentation.intervalEntryAvailable
+        case #selector(closeVCF(_:)):
+            return canManageFiles && session.selectedVCF != nil
         case #selector(closeReference(_:)):
             return canManageFiles && session.selectedReference != nil
         case #selector(createReference(_:)):
@@ -289,6 +318,8 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         menu.addItem(withTitle: "Create Reference…", action: #selector(createReference(_:)), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Open Reference…", action: #selector(openReference(_:)), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Close Reference", action: #selector(closeReference(_:)), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Open VCF…", action: #selector(openVCF(_:)), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Close VCF", action: #selector(closeVCF(_:)), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         return menu
@@ -335,13 +366,35 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         panel.allowedContentTypes = [UTType(filenameExtension: "bref", conformingTo: .data)!]
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        presentReferencePanel(panel, window) { [weak self] url in
+        presentFilePanel(panel, window) { [weak self] url in
             guard let self, let url else { return }
             Task {
                 await self.session.openReference(url)
                 self.presentOpenResult()
             }
         }
+    }
+
+    @objc private func openVCF(_ sender: Any?) {
+        guard let window, canManageFiles, session.presentation.intervalEntryAvailable else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Open VCF"
+        panel.prompt = "Open"
+        panel.allowedContentTypes = [.gzip]
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        presentFilePanel(panel, window) { [weak self] url in
+            guard let self, let url else { return }
+            Task {
+                await self.session.openVCF(url)
+                self.presentOpenResult()
+            }
+        }
+    }
+
+    @objc private func closeVCF(_ sender: Any?) {
+        guard canManageFiles else { return }
+        session.closeVCF()
     }
 
     @objc public func closeReference(_ sender: Any?) {
@@ -404,6 +457,12 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         let name = presentation.referenceName ?? "No reference"
         if !referenceField.stringValue.utf8.elementsEqual(name.utf8) { referenceField.stringValue = name }
         referenceField.toolTip = presentation.referenceURL?.lastPathComponent
+        let vcf = session.selectedVCF
+        vcfName.stringValue = vcf?.url.lastPathComponent ?? ""
+        vcfName.toolTip = vcf?.url.lastPathComponent
+        vcfName.isHidden = vcf == nil
+        variantMessage.isHidden = vcf?.isEmpty != true
+        variantHeight.constant = variantMessage.isHidden ? 0 : 20
         window?.title = presentation.windowTitle
         message.stringValue = presentation.message
         intervalField.isHidden = !presentation.intervalEntryAvailable
@@ -526,13 +585,13 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
 
     private func presentIndexChoice(_ choice: IndexChoice, for window: NSWindow) {
         let alert = NSAlert()
-        alert.messageText = "Choose a BAM index"
-        alert.informativeText = "Multiple supported indexes were found beside \(choice.bamURL.lastPathComponent). Choose the index to open."
+        alert.messageText = "Choose a \(choice.source.rawValue) index"
+        alert.informativeText = "Multiple supported indexes were found beside \(choice.fileURL.lastPathComponent). Choose the index to open."
         let openButton = alert.addButton(withTitle: "Open")
         openButton.isEnabled = false
         alert.addButton(withTitle: "Cancel")
         let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 360, height: 28))
-        picker.setAccessibilityLabel("BAM index")
+        picker.setAccessibilityLabel("\(choice.source.rawValue) index")
         picker.addItem(withTitle: "Choose an index…")
         picker.addItems(withTitles: choice.candidates.map(\.lastPathComponent))
         picker.target = self
