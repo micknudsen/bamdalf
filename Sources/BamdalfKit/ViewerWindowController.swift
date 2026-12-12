@@ -359,34 +359,30 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
     }
 
     @objc public func openReference(_ sender: Any?) {
-        guard let window, canManageFiles else { return }
-        let panel = NSOpenPanel()
-        panel.title = "Open Reference"
-        panel.prompt = "Open"
-        panel.allowedContentTypes = [UTType(filenameExtension: "bref", conformingTo: .data)!]
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        presentFilePanel(panel, window) { [weak self] url in
-            guard let self, let url else { return }
-            Task {
-                await self.session.openReference(url)
-                self.presentOpenResult()
-            }
+        chooseFile(title: "Open Reference", type: UTType(filenameExtension: "bref", conformingTo: .data)!) { [session] url in
+            await session.openReference(url)
         }
     }
 
     @objc private func openVCF(_ sender: Any?) {
-        guard let window, canManageFiles, session.presentation.intervalEntryAvailable else { return }
+        guard session.presentation.intervalEntryAvailable else { return }
+        chooseFile(title: "Open VCF", type: .gzip) { [session] url in
+            await session.openVCF(url)
+        }
+    }
+
+    private func chooseFile(title: String, type: UTType, open: @escaping @MainActor (URL) async -> Void) {
+        guard let window, canManageFiles else { return }
         let panel = NSOpenPanel()
-        panel.title = "Open VCF"
+        panel.title = title
         panel.prompt = "Open"
-        panel.allowedContentTypes = [.gzip]
+        panel.allowedContentTypes = [type]
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         presentFilePanel(panel, window) { [weak self] url in
             guard let self, let url else { return }
             Task {
-                await self.session.openVCF(url)
+                await open(url)
                 self.presentOpenResult()
             }
         }

@@ -12,3 +12,9 @@ xcrun clang -I .build/htslib/include scripts/generate-defect-fixtures.c \
 for defect in missing inconsistent; do
     .build/generate-defect-fixtures "Tests/BamdalfKitTests/Fixtures/$defect-cigar.bam" "$defect"
 done
+xcrun clang -I .build/htslib/include scripts/generate-vcf-fixtures.c \
+    .build/htslib/lib/libhts.a -lz -o .build/generate-vcf-fixtures
+for fixture in calls empty-declared empty-undeclared; do
+    source_vcf="Tests/BamdalfKitTests/Fixtures/$fixture.vcf"
+    .build/generate-vcf-fixtures "$source_vcf" "$source_vcf.gz"
+done

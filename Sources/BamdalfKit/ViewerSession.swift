@@ -319,7 +319,6 @@ public final class ViewerSession {
         guard selectedReference != nil else { return }
         openingID = UUID()
         try? referenceAccess.select(nil) { selectedReference = nil }
-        if bam == nil { selectedVCF = nil }
         _ = refreshReference()
     }
 
