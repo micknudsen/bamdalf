@@ -68,6 +68,15 @@ sheet. The header shows the selected VCF filename. A header-only file displays
 **No records in this VCF**. Opening another VCF replaces the callset after
 the new file opens successfully. **File → Close VCF** removes the callset.
 
+A targeted VCF can open when at least one contig declared in its header or
+listed in the selected index matches a navigable contig by exact name.
+The reference bundle supplies those names when open, otherwise the BAM
+header does. Shared contigs count even when they have zero reads or calls.
+For every shared name, the viewer checks the declared VCF length and
+`md5` against the available length and checksum. A conflict leaves the
+open files, interval, and inspection in place. An indexed header-only VCF
+with no contig declarations can open without a name comparison.
+
 Use **File → Create Reference…** with or without a BAM to open one creation
 form. Enter **Bundle name** and a local, uncompressed **FASTA** path, or use
 **Browse…**. An untouched name follows the FASTA filename without its final
