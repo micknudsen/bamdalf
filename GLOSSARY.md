@@ -7,6 +7,11 @@ Domain terminology for a genomic alignment viewer.
 **Genomic interval**:
 A contiguous range of base positions on one named reference sequence. Bamdalf describes these intervals using 1-based, inclusive endpoints.
 
+**Shared contig name**:
+An exact, case-sensitive name known to both the viewer and the VCF. An entry
+in a sequence dictionary counts even on a contig with zero alignments or calls.
+The VCF's names include both header declarations and names in its selected index.
+
 **Reference bundle**:
 A self-contained collection of reference sequences and their identity metadata,
 independent of the source files from which it was created.
@@ -40,11 +45,17 @@ counted outside base depth at that position.
 **BAM index**:
 A companion data structure mapping genomic regions to file locations in a coordinate-sorted BAM.
 
+**VCF index**:
+A companion data structure mapping genomic regions to file locations in a coordinate-sorted, block-compressed VCF.
+
 **BAI**:
 A BAM index format with a fixed coordinate range of up to 2^29 bases per reference sequence.
 
+**TBI**:
+The Tabix index format used for coordinate-sorted, block-compressed text files such as VCFs.
+
 **CSI**:
-A genomic index format supporting larger coordinate ranges than BAI, including for BAM files.
+A genomic index format used with both BAM and VCF files. It supports larger coordinate ranges than BAI or TBI.
 
 **Alignment**:
 A linear placement of a sequenced segment against one reference sequence, represented by a mapped SAM/BAM record. One segment may have multiple alignments.
@@ -59,6 +70,14 @@ Overlapping mates can each contribute a base. Deletions and reference skips have
 
 **Coverage track**:
 A display of base depth across a genomic interval.
+
+**Variant track**:
+A display of variants reported in a VCF, positioned along the **genomic interval** in view.
+
+**Variant site**:
+In bamdalf, a group of alternate alleles with the same contig name
+(`CHROM`), position (`POS`) and reference allele (`REF`). One or more
+VCF records can describe a single site.
 
 **Coverage overview**:
 A view of the coverage track in which each bar shows the mean base depth
@@ -114,5 +133,10 @@ The interval on a reference consumed by an alignment's reference-consuming CIGAR
 The horizontal extent occupied by an alignment's visual representation, including any displayed clipped tails. It can extend beyond the aligned reference span.
 
 Alignment terminology follows the [SAM specification, sections 1.2 and 1.4](https://samtools.github.io/hts-specs/SAMv1.pdf). Index terminology follows the [Samtools index manual](https://www.htslib.org/doc/samtools-index.html) and [CSI specification](https://samtools.github.io/hts-specs/CSIv1.pdf). Sources consulted 2026-11-01.
+
+Variant terminology follows the [VCF specification](https://samtools.github.io/hts-specs/VCFv4.5.pdf)
+and the [Tabix manual](https://www.htslib.org/doc/tabix.html). The
+[VCF import design](docs/vcf-import-design.md#q13-inspecting-alternate-alleles-at-the-same-site)
+describes how bamdalf groups records at a site.
 
 Sampling-group terminology follows Bamdalf Q38 in [design.md](docs/design.md). Read-group metadata terminology was checked on 2026-11-06 against the [SAM specification, section 1.3](https://samtools.github.io/hts-specs/SAMv1.pdf#page=4) and [SAM optional fields specification, section 1.2](https://samtools.github.io/hts-specs/SAMtags.pdf#page=4).
