@@ -20,6 +20,21 @@ extension NativeVCFOpenTests {
         #expect(viewer.hasLabel("Enter a genomic interval"))
     }
 
+    @Test func anOversizedDeclaredLengthReportsBothValues() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let session = ViewerSession()
+        let reference = try files.reference("assembly.bref", fasta: ">oversized\nACGT")
+        await session.openReference(reference)
+        let panel = try files.callset("panel-length", named: "long.vcf.gz", indexes: ["tbi"])
+        let viewer = try InspectionWindow(session: session) { _, _, choose in choose(panel) }
+        defer { viewer.window.close() }
+        try viewer.chooseVCF()
+        let message = try await viewer.vcfOpenError()
+        #expect(message.contains("oversized") && message.contains("9223372036854775808"))
+        #expect(message.contains("4 in the viewer"))
+    }
+
     @Test func conflictOnASecondSharedContigPreservesTheWorkspace() async throws {
         let files = try FixtureFiles()
         defer { files.remove() }
@@ -100,15 +115,5 @@ private extension InspectionWindow {
         let menu = controller.makeFileMenu()
         let open = try #require(menu.item(withTitle: "Open VCF…"))
         menu.performActionForItem(at: menu.index(of: open))
-    }
-
-    func vcfOpenError() async throws -> String {
-        try await waitForView { window.attachedSheet != nil }
-        let sheet = try #require(window.attachedSheet)
-        let content = try #require(sheet.contentView)
-        let labels = visibleViews(in: content).compactMap { ($0 as? NSTextField)?.stringValue }
-        window.endSheet(sheet, returnCode: .alertFirstButtonReturn)
-        try await waitForFileAction()
-        return labels.joined(separator: "\n")
     }
 }

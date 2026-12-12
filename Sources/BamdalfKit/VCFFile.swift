@@ -28,8 +28,8 @@ final class VCFFile: @unchecked Sendable {
             var md5: UnsafePointer<CChar>?
             guard bamdalf_vcf_contig(handle, contig.name, &length, &md5) != 0 else { continue }
             sharesName = true
-            if let length = headerValue(length), let bases = Int64(length), bases != contig.length {
-                throw FileOpenError(fileURL: url, message: "Contig ‘\(contig.name)’ has length \(bases) in the VCF and \(contig.length) in the viewer.")
+            if let length = headerValue(length), Int64(length) != contig.length {
+                throw FileOpenError(fileURL: url, message: "Contig ‘\(contig.name)’ has length \(length) in the VCF and \(contig.length) in the viewer.")
             }
             if let digest = headerValue(md5), let expected = contig.m5,
                digest.caseInsensitiveCompare(expected) != .orderedSame {
