@@ -1,5 +1,7 @@
 #include "CBAM.h"
 #include <htslib/sam.h>
+#include <htslib/tbx.h>
+#include <htslib/vcf.h>
 #include <htslib/bgzf.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -165,3 +167,68 @@ uint32_t bamdalf_record_cigar_count(const bamdalf_query *query) { return query->
 uint32_t bamdalf_record_cigar(const bamdalf_query *query, uint32_t operation) { return bam_get_cigar(query->record)[operation]; }
 int32_t bamdalf_record_sequence_length(const bamdalf_query *query) { return query->record->core.l_qseq; }
 char bamdalf_record_base(const bamdalf_query *query, int32_t base) { return seq_nt16_str[bam_seqi(bam_get_seq(query->record), base)]; }
+
+struct bamdalf_vcf {
+    htsFile *file;
+    bcf_hdr_t *header;
+    tbx_t *index;
+};
+
+void bamdalf_vcf_close(bamdalf_vcf *source) {
+    if (!source) return;
+    if (source->index) tbx_destroy(source->index);
+    bcf_hdr_destroy(source->header);
+    if (source->file) hts_close(source->file);
+    free(source);
+}
+
+bamdalf_vcf *bamdalf_vcf_open(const char *vcf_path, const char *index_path,
+                              char *error, size_t capacity, int *index_failed, int *empty) {
+    *index_failed = 0;
+    bamdalf_vcf *source = calloc(1, sizeof(*source));
+    if (!source) {
+        describe_error(error, capacity, "Could not allocate VCF reader", ENOMEM);
+        return NULL;
+    }
+    // Reading the header through a descriptor prevents HTSlib from silently
+    // importing contigs from another index discovered beside the original path.
+    char descriptor_path[32];
+    int fd = pin_path(vcf_path, descriptor_path);
+    if (fd >= 0) {
+        source->file = hts_open(descriptor_path, "r");
+        close(fd);
+    }
+    if (!source->file || hts_get_format(source->file)->format != vcf ||
+        hts_get_format(source->file)->compression != bgzf) {
+        snprintf(error, capacity, "Expected a BGZF-compressed VCF file.");
+        goto failed;
+    }
+    source->header = bcf_hdr_read(source->file);
+    if (!source->header) {
+        snprintf(error, capacity, "Could not read the VCF header.");
+        goto failed;
+    }
+    source->index = tbx_index_load3(vcf_path, index_path, 0);
+    if (!source->index || source->index->conf.preset != TBX_VCF) {
+        *index_failed = 1;
+        snprintf(error, capacity, "Could not load the selected VCF index.");
+        goto failed;
+    }
+    bcf1_t *record = bcf_init();
+    if (!record) {
+        describe_error(error, capacity, "Could not allocate VCF record", ENOMEM);
+        goto failed;
+    }
+    int status = bcf_read(source->file, source->header, record);
+    bcf_destroy(record);
+    if (status < -1) {
+        snprintf(error, capacity, "Could not read the first VCF record.");
+        goto failed;
+    }
+    *empty = status == -1;
+    return source;
+
+failed:
+    bamdalf_vcf_close(source);
+    return NULL;
+}

@@ -1,0 +1,4 @@
+##fileformat=VCFv4.3
+##contig=<ID=tiny,length=2000>
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO
+tiny	900	.	A	G	60	PASS	.

@@ -6,7 +6,12 @@ public struct FileOpenError: Error, Equatable, Sendable {
 }
 
 public struct IndexChoice: Equatable, Sendable {
-    public let bamURL: URL
+    enum Source: String, Sendable {
+        case bam = "BAM"
+        case vcf = "VCF"
+    }
+    let source: Source
+    public let fileURL: URL
     public let candidates: [URL]
 }
 
@@ -71,6 +76,9 @@ public final class ViewerSession {
         didSet { onPresentationChange?() }
     }
     public var onPresentationChange: (@MainActor () -> Void)?
+    private(set) var selectedVCF: VCFFile? {
+        didSet { onPresentationChange?() }
+    }
     public private(set) var selectedReference: ReferenceBundle?
     let referenceAccess = ReferenceAccess()
     private var previewRead: Task<Void, Never>?
@@ -1192,36 +1200,73 @@ public final class ViewerSession {
         presentation.openError = nil
     }
 
+    func openVCF(_ url: URL?) async {
+        guard let url, presentation.intervalEntryAvailable else { return }
+        await openIndexed(url, source: .vcf)
+    }
+
+    private func loadVCF(_ url: URL, index: URL) async {
+        let request = openingID
+        presentation.isOpening = true
+        defer { if openingID == request { presentation.isOpening = false } }
+        do {
+            let file = try await Task.detached { try VCFFile(url, index: index) }.value
+            guard openingID == request, !Task.isCancelled else { return }
+            selectedVCF = file
+        } catch {
+            guard openingID == request, !Task.isCancelled else { return }
+            presentation.openError = error as? FileOpenError ?? FileOpenError(fileURL: url, message: error.localizedDescription)
+        }
+    }
+
+    func closeVCF() { selectedVCF = nil }
+
     public func openBAM(_ url: URL?) async {
         guard let url else { return }
+        await openIndexed(url, source: .bam)
+    }
+
+    private func openIndexed(_ url: URL, source: IndexChoice.Source) async {
         openingID = UUID()
         presentation.openError = nil
         presentation.indexChoice = nil
         presentation.isOpening = false
-        let stem = url.deletingPathExtension()
-        let candidates = [url.appendingPathExtension("bai"), stem.appendingPathExtension("bai"),
-                          url.appendingPathExtension("csi"), stem.appendingPathExtension("csi")]
-            .filter { FileManager.default.fileExists(atPath: $0.path) }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let expected: [URL]
+        let missing: String
+        switch source {
+        case .bam:
+            let stem = url.deletingPathExtension()
+            expected = [url.appendingPathExtension("bai"), stem.appendingPathExtension("bai"),
+                        url.appendingPathExtension("csi"), stem.appendingPathExtension("csi")]
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            missing = "No supported BAM index was found beside \(url.lastPathComponent). Expected a sibling BAI or CSI index."
+        case .vcf:
+            expected = ["tbi", "csi"].map { url.appendingPathExtension($0) }
+            missing = "Expected " + expected.map(\.lastPathComponent).joined(separator: " or ") + " beside the VCF."
+        }
+        let candidates = expected.filter { FileManager.default.fileExists(atPath: $0.path) }
+        let choice = IndexChoice(source: source, fileURL: url, candidates: candidates)
         if candidates.count > 1 {
-            presentation.indexChoice = IndexChoice(bamURL: url, candidates: candidates)
-            return
+            presentation.indexChoice = choice
+        } else if let index = candidates.first {
+            await load(choice, index: index)
+        } else {
+            presentation.openError = FileOpenError(fileURL: url, message: missing)
         }
-        if let index = candidates.first {
-            await loadBAM(url, index: index)
-            return
-        }
-        presentation.openError = FileOpenError(
-            fileURL: url,
-            message: "No supported BAM index was found beside \(url.lastPathComponent). Expected a sibling BAI or CSI index."
-        )
     }
 
     public func chooseIndex(_ url: URL?) async {
         let choice = presentation.indexChoice
         presentation.indexChoice = nil
         guard let url, let choice, choice.candidates.contains(url) else { return }
-        await loadBAM(choice.bamURL, index: url)
+        await load(choice, index: url)
+    }
+
+    private func load(_ choice: IndexChoice, index: URL) async {
+        switch choice.source {
+        case .bam: await loadBAM(choice.fileURL, index: index)
+        case .vcf: await loadVCF(choice.fileURL, index: index)
+        }
     }
 
     private func loadBAM(_ url: URL, index: URL) async {
