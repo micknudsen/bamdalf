@@ -1,6 +1,6 @@
 # Future functionality
 
-Updated 2026-12-08. The items below describe planned and deferred development.
+Updated 2026-12-12. The items below describe planned and deferred development.
 Their order does not imply priority or approval for implementation. Decision
 identifiers refer to the [first milestone design](design.md).
 
@@ -25,17 +25,23 @@ The [single-position navigation design](single-position-navigation-design.md)
 describes interval-field navigation to a base. Entering a contig and position
 centers the view at a zoom appropriate to that destination. Clicking a coverage column opens depth inspection.
 
-The [wider coverage design](wider-coverage-design.md) was confirmed on
-2026-12-08 as the next feature for implementation. It extends the overview
+The [wider coverage design](wider-coverage-design.md) describes the overview
 through 10,000 visible bases. Each bar shows mean depth across its bases,
-including those with zero depth. The design includes the reviewed mockups
-and the planned pan benchmark against v0.4.1.
+including those with zero depth. The [pan benchmark](performance/overview-pan-2026-12-08.md)
+compares the overview with v0.4.1.
+
+The [VCF import MVP design](vcf-import-design.md) was confirmed on
+2026-12-12. It covers one indexed VCF alongside a BAM, a reference bundle,
+or both. The viewer will display a single variant track. Clicking a marker
+will show a site summary and selected fields from each original record.
 
 ## Deferred features
 
 ### Data and sequencing workflows
 
-- Additional tracks remain deferred.
+- Additional tracks beyond the single VCF track remain deferred.
+- Per-sample genotypes, INFO annotations, symbolic structural variants and
+  breakends are deferred beyond the VCF import MVP.
 - Reference-associated annotations, potentially imported from GTF, are a future
   extension of the reference bundle; loading/rendering them is outside the
   reference milestone.
