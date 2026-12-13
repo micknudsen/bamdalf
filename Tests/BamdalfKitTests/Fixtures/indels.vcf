@@ -1,0 +1,17 @@
+##fileformat=VCFv4.3
+##contig=<ID=chr1,length=30000>
+##INFO=<ID=END,Number=1,Type=Integer,Description="End position">
+##FILTER=<ID=LowQual,Description="Low quality">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO
+chr1	100	.	ATG	A	50	PASS	.
+chr1	103	.	A	T	50	PASS	.
+chr1	109	.	A	AT	5	LowQual	.
+chr1	114	.	TC	T	.	.	.
+chr1	203	.	A	T	50	PASS	.
+chr1	209	.	A	AGCG	5	LowQual	.
+chr1	214	.	TCGC	T	.	.	.
+chr1	309	.	A	AT,<DEL>	4	LowQual	.
+chr1	409	.	A	<DEL>	25	PASS	.
+chr1	409	.	A	AT	4	LowQual	.
+chr1	509	.	A	A]chr1:700]	.	.	.
+chr1	709	.	A	AT,<DEL>	20	PASS	END=720
