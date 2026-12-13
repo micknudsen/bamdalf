@@ -306,6 +306,7 @@ public final class ViewerSession {
             let bundle = try await Task.detached { try ReferenceBundle(opening: url) }.value
             guard openingID == request, !Task.isCancelled else { return }
             if let bam { try bundle.validateCompatibility(with: bam) }
+            try selectedVCF?.validate(contigs: bundle.referenceSequences)
             try Task.checkCancellation()
             try referenceAccess.select(bundle) { selectedReference = bundle }
             await refreshReference()?.value
@@ -315,8 +316,33 @@ public final class ViewerSession {
         }
     }
 
-    public func closeReference() {
-        guard selectedReference != nil else { return }
+    public func closeReference(confirmCloseBoth: (_ reason: String, _ closeBoth: @escaping @MainActor () -> Void) -> Void = { _, _ in }) {
+        guard let reference = selectedReference else { return }
+        if let vcf = selectedVCF, let conflict = conflictAfterClosingReference(with: vcf) {
+            let previousBAM = bam
+            confirmCloseBoth(conflict) { [weak self] in
+                guard let self, selectedReference === reference, selectedVCF === vcf, bam === previousBAM else { return }
+                closeVCF()
+                removeReference()
+            }
+        } else {
+            removeReference()
+        }
+    }
+
+    private func conflictAfterClosingReference(with vcf: VCFFile) -> String? {
+        guard let bam else {
+            return "Closing the reference would leave \(vcf.url.lastPathComponent) without a BAM or reference."
+        }
+        do {
+            try vcf.validate(contigs: bam.references)
+            return nil
+        } catch {
+            return "Closing the reference would use \(bam.url.lastPathComponent) for coordinates. \(error.localizedDescription)"
+        }
+    }
+
+    private func removeReference() {
         openingID = UUID()
         try? referenceAccess.select(nil) { selectedReference = nil }
         _ = refreshReference()
@@ -358,8 +384,7 @@ public final class ViewerSession {
         if let bam { next.windowTitle = "\(bam.url.lastPathComponent) — bamdalf" }
         next.referenceURL = selectedReference?.url
         next.referenceName = selectedReference?.name
-        next.references = selectedReference?.contigs.map { ReferenceSequence(name: $0.name, length: $0.length, m5: $0.m5) }
-            ?? bam?.references ?? []
+        next.references = selectedReference?.referenceSequences ?? bam?.references ?? []
         if next.intervalEntryAvailable {
             next.message = "Enter a genomic interval"
             next.sessionID = UUID()
@@ -1283,7 +1308,11 @@ public final class ViewerSession {
         do {
             let file = try await loadFile(url, index)
             guard requestID == openingID, !Task.isCancelled else { return }
-            try selectedReference?.validateCompatibility(with: file)
+            if let selectedReference {
+                try selectedReference.validateCompatibility(with: file)
+            } else {
+                try selectedVCF?.validate(contigs: file.references)
+            }
             try Task.checkCancellation()
             blockedPrefetch = []
             stoppedPrefetch = false
@@ -1292,7 +1321,7 @@ public final class ViewerSession {
             groupReader = nil
             sampling.seed = samplingSeed()
             regionalData = RegionalData(historicalLimit: prefetch.maximumBytes == 0 ? 8 : nil)
-            await showSources(keepingInterval: selectedReference != nil, keepingRows: false)?.value
+            await showSources(keepingInterval: selectedReference != nil || selectedVCF != nil, keepingRows: false)?.value
         } catch let error as FileOpenError {
             guard requestID == openingID, !Task.isCancelled else { return }
             presentation.openError = error

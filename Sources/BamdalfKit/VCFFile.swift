@@ -1,6 +1,12 @@
 import CBAM
 import Foundation
 
+private struct VCFContigConflict: LocalizedError {
+    let filename: String
+    let reason: String
+    var errorDescription: String? { "\(filename): \(reason)" }
+}
+
 /// Keeps the opened BGZF stream, header and the explicitly selected index together.
 final class VCFFile: @unchecked Sendable {
     let url: URL
@@ -29,15 +35,15 @@ final class VCFFile: @unchecked Sendable {
             guard bamdalf_vcf_contig(handle, contig.name, &length, &md5) != 0 else { continue }
             sharesName = true
             if let length = headerValue(length), Int64(length) != contig.length {
-                throw FileOpenError(fileURL: url, message: "Contig ‘\(contig.name)’ has length \(length) in the VCF and \(contig.length) in the viewer.")
+                throw VCFContigConflict(filename: url.lastPathComponent, reason: "Contig ‘\(contig.name)’ has length \(length) in the VCF and \(contig.length) in the viewer.")
             }
             if let digest = headerValue(md5), let expected = contig.m5,
                digest.caseInsensitiveCompare(expected) != .orderedSame {
-                throw FileOpenError(fileURL: url, message: "The VCF checksum for ‘\(contig.name)’ differs from the viewer’s sequence checksum.")
+                throw VCFContigConflict(filename: url.lastPathComponent, reason: "The VCF checksum for ‘\(contig.name)’ differs from the viewer’s sequence checksum.")
             }
         }
         guard sharesName else {
-            throw FileOpenError(fileURL: url, message: "The VCF and the viewer have no contig names in common.")
+            throw VCFContigConflict(filename: url.lastPathComponent, reason: "The VCF and the viewer have no contig names in common.")
         }
     }
 

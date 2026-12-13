@@ -84,6 +84,10 @@ public actor ReferenceBundle {
         self.db = db
     }
 
+    nonisolated var referenceSequences: [ReferenceSequence] {
+        contigs.map { ReferenceSequence(name: $0.name, length: $0.length, m5: $0.m5) }
+    }
+
     nonisolated func validateCompatibility(with bam: BAMFile) throws {
         for sequence in bam.references {
             guard let contig = index[Data(sequence.name.utf8)]?.contig else {

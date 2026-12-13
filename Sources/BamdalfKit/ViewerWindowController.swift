@@ -394,8 +394,17 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
     }
 
     @objc public func closeReference(_ sender: Any?) {
-        guard canManageFiles else { return }
-        session.closeReference()
+        guard let window, canManageFiles else { return }
+        session.closeReference { conflict, closeBoth in
+            let alert = NSAlert()
+            alert.messageText = "Close the reference and VCF?"
+            alert.informativeText = conflict
+            alert.addButton(withTitle: "Close Both")
+            alert.addButton(withTitle: "Cancel")
+            alert.beginSheetModal(for: window) { response in
+                if response == .alertFirstButtonReturn { closeBoth() }
+            }
+        }
     }
 
     @objc public func openBAM(_ sender: Any?) {
