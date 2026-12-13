@@ -172,6 +172,7 @@ struct AlignmentInspection {
 }
 
 enum PileupInspection {
+    case variant(VariantSite)
     case depth(DepthInspection)
     case group(CoverageGroupInspection)
     case alignment(AlignmentInspection)
@@ -180,7 +181,7 @@ enum PileupInspection {
         switch self {
         case .depth(let depth): depth.position
         case .group(let group): group.interval
-        case .alignment: nil
+        case .alignment, .variant: nil
         }
     }
 }

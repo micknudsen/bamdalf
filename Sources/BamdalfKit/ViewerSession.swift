@@ -86,7 +86,9 @@ public final class ViewerSession {
     private(set) var selectedVCF: VCFFile? {
         didSet {
             refreshVariants()
-            onPresentationChange?()
+            if case .variant = lastSuccessfulInspection?.selection { lastSuccessfulInspection = nil }
+            if case .variant = inspection { closeInspection() }
+            else { onPresentationChange?() }
         }
     }
     public private(set) var selectedReference: ReferenceBundle?
@@ -186,6 +188,12 @@ public final class ViewerSession {
         inspectionTask?.cancel()
         inspectionTask = nil
         inspection = nil
+    }
+
+    func inspect(_ site: VariantSite) {
+        inspectionTask?.cancel()
+        inspectionTask = nil
+        inspection = .variant(site)
     }
 
     func inspect(_ selection: AlignmentInspection) {
@@ -367,6 +375,7 @@ public final class ViewerSession {
 
     private func refreshInspection(_ selection: PileupInspection?) {
         switch selection {
+        case .variant(let site): inspect(site)
         case .alignment(let selected): inspect(selected)
         case .depth(let selected): inspect(selected.position)
         case .group(let selected): inspect(selected)
