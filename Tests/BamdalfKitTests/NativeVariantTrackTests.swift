@@ -2,9 +2,7 @@ import AppKit
 import BamdalfKit
 import Testing
 
-@MainActor
-@Suite(.serialized)
-struct NativeVariantTrackTests {
+extension NativeVCFOpenTests {
     @Test func openingAndReplacingQueriesTheCurrentInterval() async throws {
         let files = try FixtureFiles()
         defer { files.remove() }
@@ -29,11 +27,8 @@ struct NativeVariantTrackTests {
         try viewer.fileCommand("Close VCF")
         #expect(!viewer.hasLabel("No records in this VCF"))
     }
-}
-
-extension NativeVariantTrackTests {
-    @Test(arguments: NativeVCFOpenTests.Sources.allCases)
-    func multisampleSubstitutionsAlignWithTheNativeTracks(sources: NativeVCFOpenTests.Sources) async throws {
+    @Test(arguments: Sources.allCases)
+    func multisampleSubstitutionsAlignWithTheNativeTracks(sources: Sources) async throws {
         let files = try FixtureFiles()
         defer { files.remove() }
         let viewer = try await substitutionWindow(files, sources: sources)
@@ -51,7 +46,7 @@ extension NativeVariantTrackTests {
         if sources != .reference {
             let coverage = try viewer.coverageTrack()
             try viewer.click(104, in: coverage)
-            try await waitForView { viewer.hasLabel("Depth") }
+            try await waitForView("Coverage click shows the depth inspector") { viewer.hasLabel("Depth") }
             let close = try viewer.closeButton()
             #expect(close.convert(close.bounds, to: viewer.workspace).maxY <= viewer.scroll.frame.minY)
             #expect(track.frame.minY == coverage.frame.maxY && coverage.frame.minY >= viewer.scroll.frame.maxY)
@@ -59,16 +54,20 @@ extension NativeVariantTrackTests {
         // 38 bases in 608 points. PASS at 100, LowQual at 104–105 (shared padding),
         // and an unfiltered call at 118 occupy these three solid spans.
         let expected = Array(144..<160) + Array(208..<240) + Array(432..<448)
-        try await waitForView { (try? blueColumns(track, in: viewer)) == expected }
+        try await waitForView("The three substitution bars cover bases 100, 104–105 and 118") {
+            (try? blueColumns(track, in: viewer)) == expected
+        }
         try viewer.drag(from: 120, to: 106)
         // The padded record starts before the new left edge at 105.
         let afterPan = Array(0..<16) + Array(208..<224)
-        try await waitForView { (try? blueColumns(track, in: viewer)) == afterPan }
+        try await waitForView("After the drag, the first visible bar starts at the left edge on base 105") {
+            (try? blueColumns(track, in: viewer)) == afterPan
+        }
         try viewer.fileCommand("Close VCF")
         #expect(!viewer.visibleViews(in: viewer.workspace).contains { $0.accessibilityLabel() == "Variant track" })
     }
 
-    private func substitutionWindow(_ files: FixtureFiles, sources: NativeVCFOpenTests.Sources) async throws -> InspectionWindow {
+    private func substitutionWindow(_ files: FixtureFiles, sources: Sources) async throws -> InspectionWindow {
         let session = ViewerSession()
         if sources != .reference { try await files.openedSession(fixture: "overview-navigation", session: session) }
         if sources != .bam {
@@ -87,11 +86,8 @@ extension NativeVariantTrackTests {
                 && color.blueComponent > color.greenComponent + 0.1
         }
     }
-}
-
-extension NativeVariantTrackTests {
-    @Test(arguments: NativeVCFOpenTests.Sources.allCases)
-    func overviewMarkersFollowTheZoomLimitPanAndResize(sources: NativeVCFOpenTests.Sources) async throws {
+    @Test(arguments: Sources.allCases)
+    func overviewMarkersFollowTheZoomLimitPanAndResize(sources: Sources) async throws {
         let files = try FixtureFiles()
         defer { files.remove() }
         let viewer = try await substitutionWindow(files, sources: sources)
@@ -120,9 +116,6 @@ extension NativeVariantTrackTests {
         try await waitForView { viewer.hasLabel("No VCF records in view") }
         #expect(try blueColumns(track, in: viewer).isEmpty)
     }
-}
-
-extension NativeVariantTrackTests {
     @Test func fractionalPanKeepsMarkersAtTheInclusiveZoomLimit() async throws {
         let files = try FixtureFiles()
         defer { files.remove() }

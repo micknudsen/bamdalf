@@ -118,7 +118,7 @@ extension NativeVCFOpenTests {
 extension InspectionWindow {
     func openVCF(expectingFilename filename: String) async throws {
         try fileCommand("Open VCF…")
-        try await waitForView { hasLabel(filename) }
+        try await waitForView("Opened VCF filename \(filename) is visible") { hasLabel(filename) }
     }
 
     func fileCommand(_ title: String) throws {
