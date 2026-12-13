@@ -172,7 +172,7 @@ struct AlignmentInspection {
 }
 
 enum PileupInspection {
-    case variant(VariantSite)
+    case variant([VariantSite])
     case depth(DepthInspection)
     case group(CoverageGroupInspection)
     case alignment(AlignmentInspection)

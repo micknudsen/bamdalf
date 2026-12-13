@@ -10,8 +10,8 @@ enum VariantTrackContent {
 final class GenomicVariantView: GenomicTrackView {
     private(set) var showsOmissionNotice = false
     private let message = NSTextField(labelWithString: "")
-    private var selectedSite: VariantSite.ID?
-    var inspect: ((VariantSite) -> Void)?
+    private var selectedSites: Set<VariantSite.ID> = []
+    var inspect: (([VariantSite]) -> Void)?
     private var sites: [VariantSite] = []
     private var markers: [(site: Int, shape: Shape)] = []
 
@@ -63,10 +63,10 @@ final class GenomicVariantView: GenomicTrackView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
 
-    func show(_ content: VariantTrackContent?, in presentation: ViewerPresentation, selected: VariantSite.ID?) {
+    func show(_ content: VariantTrackContent?, in presentation: ViewerPresentation, selected: Set<VariantSite.ID>) {
         isHidden = content == nil
         self.presentation = presentation
-        selectedSite = selected
+        selectedSites = selected
         sites = []
         markers = []
         var status: String?
@@ -95,11 +95,21 @@ final class GenomicVariantView: GenomicTrackView {
         needsDisplay = true
     }
 
+    /// Evaluate the original selection even while loading another region or above marker zoom.
+    func isVisible(_ site: VariantSite) -> Bool {
+        guard let target = presentation.target, target.reference.utf8.elementsEqual(site.id.contig.utf8) else { return false }
+        return site.markers.contains { Shape($0, in: presentation) != nil }
+    }
+
     override func inspectionAction(at point: NSPoint) -> (() -> Void)? {
-        guard let hit = markers.first(where: { $0.shape.rectangles(in: bounds).contains { $0.contains(point) } }),
-              let inspect else { return nil }
-        let site = sites[hit.site]
-        return { inspect(site) }
+        guard let inspect else { return nil }
+        var hits = IndexSet()
+        for marker in markers where marker.shape.rectangles(in: bounds).contains(where: { $0.contains(point) }) {
+            hits.insert(marker.site)
+        }
+        guard !hits.isEmpty else { return nil }
+        let selected = hits.map { sites[$0] }
+        return { inspect(selected) }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -107,7 +117,7 @@ final class GenomicVariantView: GenomicTrackView {
         for marker in markers {
             let rects = marker.shape.rectangles(in: bounds)
             for rect in rects where rect.intersects(dirtyRect) { rect.fill() }
-            if sites[marker.site].id == selectedSite {
+            if selectedSites.contains(sites[marker.site].id) {
                 let outline = rects.reduce(NSRect.null) { $0.union($1) }.insetBy(dx: -1.5, dy: -1.5)
                 NSColor.controlAccentColor.setStroke()
                 NSBezierPath(rect: outline).stroke()
