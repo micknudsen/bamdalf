@@ -93,6 +93,7 @@ struct VariantRegion: Sendable {
         var markers: [VariantMarker] = []
         var alternates: [String] = []
         for allele in fields[4].split(separator: ",", omittingEmptySubsequences: false) {
+            guard !allele.isEmpty else { return false }
             let shapes = VariantMarker.markers(reference: reference, alternate: Array(allele.uppercased().utf8),
                                                contig: interval.reference, position: position)
             if shapes.isEmpty {

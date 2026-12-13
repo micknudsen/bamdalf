@@ -266,7 +266,7 @@ extension NativeVCFOpenTests {
         try await viewer.expectPanel(summary, original)
         selection = try files.callset("panel-length", named: "conflict.vcf.gz", indexes: ["tbi"])
         try viewer.fileCommand("Open VCF…")
-        #expect(try await viewer.vcfOpenError().contains("chr1"))
+        #expect(try await viewer.dismissErrorAlert().contains("chr1"))
         #expect(viewer.hasLabel("original.vcf.gz"))
         try await viewer.expectPanel(summary, original)
         selection = try files.callset("split-sites", named: "replacement.vcf.gz", indexes: ["csi"])
