@@ -77,8 +77,9 @@ evaluated independently, including calls with a named or missing filter.
 Click a variant marker to highlight it and open the inspector below the pileup.
 A deletion shows its original VCF position when you click a deleted base.
 Click an insertion at its boundary. Records sharing CHROM, POS and REF
-show one summary of their supported alternate alleles. Each original record
-has its own row showing its complete ALT list, ID, QUAL and FILTER. Clicking
+show one summary of their supported alternate alleles in first-seen order.
+Each record contributing a supported allele has its own row showing its
+complete ALT list, ID, QUAL and FILTER. Clicking
 coverage or an alignment switches the same panel to that inspection.
 Closing or replacing the VCF clears its inspection. A rejected replacement
 preserves the selected site.

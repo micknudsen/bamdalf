@@ -61,6 +61,14 @@ struct VariantSite: Sendable {
     var markers: [VariantMarker] = []
     var records: [Record] = []
 
+    mutating func add(_ record: Record, supportedAlternates: [String], markers: [VariantMarker]) {
+        for alternate in supportedAlternates where !alternates.contains(alternate) {
+            alternates.append(alternate)
+        }
+        self.markers += markers
+        records.append(record)
+    }
+
     var heading: String {
         "\(id.contig):\(formatCoordinate(id.position)) · \(id.reference) → \(alternates.joined(separator: ", "))"
     }
@@ -100,12 +108,9 @@ struct VariantRegion: Sendable {
             siteIndices[id] = index
             sites.append(VariantSite(id: id))
         }
-        for alternate in alternates where !sites[index].alternates.contains(alternate) {
-            sites[index].alternates.append(alternate)
-        }
-        sites[index].markers += markers
-        sites[index].records.append(VariantSite.Record(alt: String(fields[4]), id: String(fields[2]),
-                                                      quality: String(fields[5]), filter: String(fields[6])))
+        let record = VariantSite.Record(alt: String(fields[4]), id: String(fields[2]),
+                                        quality: String(fields[5]), filter: String(fields[6]))
+        sites[index].add(record, supportedAlternates: alternates, markers: markers)
         return true
     }
 }
