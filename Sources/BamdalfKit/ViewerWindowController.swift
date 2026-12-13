@@ -9,7 +9,7 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
     private let referenceField = NSTextField()
     private let vcfName = NSTextField(labelWithString: "")
     private let omissionNotice = NSTextField(labelWithString: "Unsupported variants omitted")
-    private let mixedVCFHeader: NSLayoutConstraint
+    private let filenameBelowIntervalError: NSLayoutConstraint
     private let variants = GenomicVariantView(frame: .zero)
     private let variantHeight: NSLayoutConstraint
     private let intervalField = NSTextField()
@@ -49,7 +49,7 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         self.referenceCreation = referenceCreation ?? ReferenceCreationController(presentPanel: presentReferencePanel)
         self.presentFilePanel = presentReferencePanel
         self.session = session
-        mixedVCFHeader = vcfName.topAnchor.constraint(equalTo: intervalError.bottomAnchor, constant: 2)
+        filenameBelowIntervalError = vcfName.topAnchor.constraint(equalTo: intervalError.bottomAnchor, constant: 2)
         variantHeight = variants.heightAnchor.constraint(equalToConstant: 0)
         referenceRowHeight = referenceRow.heightAnchor.constraint(equalToConstant: 0)
         coverageHeight = coverage.heightAnchor.constraint(equalToConstant: 0)
@@ -478,10 +478,9 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         vcfName.stringValue = vcf?.url.lastPathComponent ?? ""
         vcfName.toolTip = vcf?.url.lastPathComponent
         vcfName.isHidden = vcf == nil
-        let showOmission = session.variantTrack?.showsOmissionNotice == true
-        omissionNotice.isHidden = !showOmission
-        mixedVCFHeader.isActive = showOmission
         variants.show(session.variantTrack, in: presentation)
+        omissionNotice.isHidden = !variants.showsOmissionNotice
+        filenameBelowIntervalError.isActive = variants.showsOmissionNotice
         variantHeight.constant = variants.isHidden ? 0 : 20
         window?.title = presentation.windowTitle
         message.stringValue = presentation.message

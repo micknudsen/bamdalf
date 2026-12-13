@@ -38,8 +38,9 @@ int bamdalf_vcf_contig(const bamdalf_vcf *source, const char *name, const char *
 typedef struct bamdalf_vcf_query bamdalf_vcf_query;
 /* The viewer supplies 1-based inclusive endpoints. */
 bamdalf_vcf_query *bamdalf_vcf_query_open(bamdalf_vcf *source, const char *name, int64_t start, int64_t end);
-/* 0 for the borrowed CHROM through FILTER columns, -1 at end, less than -1 for a read error. */
-int bamdalf_vcf_query_next(bamdalf_vcf_query *query, const char **line);
+/* Reports whether the indexed record overlaps the requested endpoints, excluding edge padding.
+ * 0 for the borrowed CHROM through FILTER columns, -1 at end, less than -1 for a read error. */
+int bamdalf_vcf_query_next(bamdalf_vcf_query *query, const char **line, int *overlaps);
 void bamdalf_vcf_query_close(bamdalf_vcf_query *query);
 void bamdalf_vcf_close(bamdalf_vcf *vcf_file);
 #endif

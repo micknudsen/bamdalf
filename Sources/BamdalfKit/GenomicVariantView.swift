@@ -1,27 +1,14 @@
 import AppKit
 
 enum VariantTrackContent {
+    case loading
     case message(String)
     case markers(VariantRegion)
-
-    init(_ region: VariantRegion) {
-        if !region.hasRecords {
-            self = .message("No VCF records in view")
-        } else if region.bars.isEmpty && region.insertionBoundaries.isEmpty {
-            self = .message("Only unsupported variants in view")
-        } else {
-            self = .markers(region)
-        }
-    }
-
-    var showsOmissionNotice: Bool {
-        guard case .markers(let region) = self else { return false }
-        return region.hasUnsupportedAlleles
-    }
 }
 
 @MainActor
 final class GenomicVariantView: NSView {
+    private(set) var showsOmissionNotice = false
     private let message = NSTextField(labelWithString: "")
     private var spans: [InspectedSpan] = []
     private var insertionFractions: [CGFloat] = []
@@ -48,23 +35,32 @@ final class GenomicVariantView: NSView {
         isHidden = content == nil
         spans = []
         insertionFractions = []
+        var status: String?
+        showsOmissionNotice = false
         switch content {
         case .message(let text):
-            message.stringValue = text
-            message.isHidden = false
+            status = text
         case .markers(let region):
-            message.isHidden = true
             spans = region.bars.compactMap { InspectedSpan($0, in: presentation) }
             if let target = presentation.target {
-                let width = CGFloat(target.end - target.start + 1)
+                let width = Double(target.end - target.start + 1)
                 insertionFractions = region.insertionBoundaries.compactMap { after in
-                    let offset = CGFloat(after - target.start) + 1 - presentation.previewOffsetInBases
-                    return (0...width).contains(offset) ? offset / width : nil
+                    let offset = Double(after - target.start) + 1 - presentation.previewOffsetInBases
+                    return (0...width).contains(offset) ? CGFloat(offset / width) : nil
                 }
             }
-        case nil:
-            message.isHidden = true
+            if region.hasUnsupportedAlleles {
+                if spans.isEmpty && insertionFractions.isEmpty {
+                    status = "Only unsupported variants in view"
+                } else {
+                    showsOmissionNotice = true
+                }
+            }
+        case .loading, nil:
+            break
         }
+        message.stringValue = status ?? ""
+        message.isHidden = status == nil
         needsDisplay = true
     }
 

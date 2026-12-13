@@ -259,6 +259,7 @@ int bamdalf_vcf_contig(const bamdalf_vcf *source, const char *name, const char *
 struct bamdalf_vcf_query {
     bamdalf_vcf *source;
     hts_itr_t *iterator;
+    hts_pos_t visible_beg, visible_end; // HTSlib half-open range, before padding.
     kstring_t line;
 };
 
@@ -266,9 +267,14 @@ bamdalf_vcf_query *bamdalf_vcf_query_open(bamdalf_vcf *source, const char *name,
     bamdalf_vcf_query *query = calloc(1, sizeof(*query));
     if (!query) return NULL;
     query->source = source;
+    query->visible_beg = start - 1;
+    query->visible_end = end;
     int tid = tbx_name2id(source->index, name);
     if (tid >= 0) {
-        query->iterator = tbx_itr_queryi(source->index, tid, start - 1, end);
+        // An insertion can touch the viewport boundary while its padding base is just outside.
+        hts_pos_t beg = query->visible_beg > 0 ? query->visible_beg - 1 : 0;
+        hts_pos_t padded_end = end < INT64_MAX ? end + 1 : end;
+        query->iterator = tbx_itr_queryi(source->index, tid, beg, padded_end);
         if (!query->iterator) {
             free(query);
             return NULL;
@@ -277,10 +283,12 @@ bamdalf_vcf_query *bamdalf_vcf_query_open(bamdalf_vcf *source, const char *name,
     return query;
 }
 
-int bamdalf_vcf_query_next(bamdalf_vcf_query *query, const char **line) {
+int bamdalf_vcf_query_next(bamdalf_vcf_query *query, const char **line, int *overlaps) {
     if (!query->iterator) return -1; // No records indexed on this contig.
     int status = tbx_itr_next(query->source->file, query->source->index, query->iterator, &query->line);
     if (status < 0) return status;
+    // Use the indexed extent, including INFO/END for symbolic records.
+    *overlaps = query->iterator->curr_end > query->visible_beg && query->iterator->curr_beg < query->visible_end;
     // Expose the fixed site fields through FILTER; INFO and the sample columns
     // can be arbitrarily large and are not needed to draw sites.
     char *field = query->line.s;

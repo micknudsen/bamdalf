@@ -61,10 +61,11 @@ actor VCFFile {
         var result = VariantRegion()
         while true {
             try Task.checkCancellation()
-            let status = bamdalf_vcf_query_next(query, &line)
+            var overlaps: Int32 = 0
+            let status = bamdalf_vcf_query_next(query, &line, &overlaps)
             if status == -1 { return result }
             guard status == 0, let line,
-                  result.add(String(cString: line), on: interval.reference) else {
+                  result.add(String(cString: line), in: interval, overlaps: overlaps != 0) else {
                 throw RegionalLoadError(interval: interval, message: "Could not read the VCF interval.")
             }
         }

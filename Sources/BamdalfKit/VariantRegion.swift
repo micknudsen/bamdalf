@@ -8,7 +8,18 @@ struct VariantRegion: Sendable {
     private(set) var insertionBoundaries: [Int64] = []
     private static let bases = Set("ACGTN".utf8)
 
-    mutating func add(_ line: String, on contig: String) -> Bool {
+    mutating func add(_ line: String, in interval: GenomicInterval, overlaps: Bool) -> Bool {
+        if overlaps { return addRecord(line, on: interval.reference) }
+        var neighbor = VariantRegion()
+        guard neighbor.addRecord(line, on: interval.reference) else { return false }
+        for boundary in neighbor.insertionBoundaries where boundary == interval.start - 1 || boundary == interval.end {
+            insertionBoundaries.append(boundary)
+            hasRecords = true
+        }
+        return true
+    }
+
+    private mutating func addRecord(_ line: String, on contig: String) -> Bool {
         let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
         guard fields.count == 7, let position = Int64(fields[1]), position >= 1 else { return false }
         let reference = Array(fields[3].uppercased().utf8)
