@@ -32,5 +32,8 @@ char bamdalf_record_base(const bamdalf_query *query, int32_t base);
 typedef struct bamdalf_vcf bamdalf_vcf;
 bamdalf_vcf *bamdalf_vcf_open(const char *vcf_path, const char *index_path,
                               char *error, size_t capacity, int *index_failed, int *empty);
+int bamdalf_vcf_has_declarations(const bamdalf_vcf *source);
+/* Shared name in the header or selected index. Optional metadata is borrowed from the header. */
+int bamdalf_vcf_contig(const bamdalf_vcf *source, const char *name, const char **length, const char **md5);
 void bamdalf_vcf_close(bamdalf_vcf *vcf_file);
 #endif

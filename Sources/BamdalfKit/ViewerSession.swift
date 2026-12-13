@@ -1210,7 +1210,12 @@ public final class ViewerSession {
         presentation.isOpening = true
         defer { if openingID == request { presentation.isOpening = false } }
         do {
-            let file = try await Task.detached { try VCFFile(url, index: index) }.value
+            let contigs = presentation.references
+            let file = try await Task.detached {
+                let candidate = try VCFFile(url, index: index)
+                try candidate.validate(contigs: contigs)
+                return candidate
+            }.value
             guard openingID == request, !Task.isCancelled else { return }
             selectedVCF = file
         } catch {

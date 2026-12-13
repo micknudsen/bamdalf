@@ -1,0 +1,5 @@
+##fileformat=VCFv4.3
+##contig=<ID=chr1,length=2000>
+##contig=<ID=chr2,length=801>
+##contig=<ID=oversized,length=9223372036854775808>
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO

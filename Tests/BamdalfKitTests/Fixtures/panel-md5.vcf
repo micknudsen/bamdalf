@@ -1,0 +1,4 @@
+##fileformat=VCFv4.3
+##contig=<ID=chr1,length=2000>
+##contig=<ID=chr2,md5=41f1f19176d383480afa65d325c06ed0>
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO

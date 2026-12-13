@@ -1,0 +1,5 @@
+##fileformat=VCFv4.3
+##contig=<ID=chr1,length=2000,md5=41e9dec4c9fb1299deede619d533cc20>
+##contig=<ID=chr2,md5=309a2bfa37f7c1a4c1268837f0555896>
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO
+chr2	51	.	A	T	60	PASS	.

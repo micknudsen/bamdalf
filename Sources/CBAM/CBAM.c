@@ -172,6 +172,7 @@ struct bamdalf_vcf {
     htsFile *file;
     bcf_hdr_t *header;
     tbx_t *index;
+    int declared_contigs;
 };
 
 void bamdalf_vcf_close(bamdalf_vcf *source) {
@@ -208,6 +209,8 @@ bamdalf_vcf *bamdalf_vcf_open(const char *vcf_path, const char *index_path,
         snprintf(error, capacity, "Could not read the VCF header.");
         goto failed;
     }
+    // Reading the first record can add an undeclared CHROM to the HTSlib header.
+    source->declared_contigs = source->header->n[BCF_DT_CTG];
     source->index = tbx_index_load3(vcf_path, index_path, 0);
     if (!source->index || source->index->conf.preset != TBX_VCF) {
         *index_failed = 1;
@@ -231,4 +234,24 @@ bamdalf_vcf *bamdalf_vcf_open(const char *vcf_path, const char *index_path,
 failed:
     bamdalf_vcf_close(source);
     return NULL;
+}
+
+int bamdalf_vcf_has_declarations(const bamdalf_vcf *source) {
+    return source->declared_contigs != 0;
+}
+
+static const char *contig_field(bcf_hrec_t *declaration, const char *key) {
+    int field = bcf_hrec_find_key(declaration, key);
+    return field < 0 ? NULL : declaration->vals[field];
+}
+
+int bamdalf_vcf_contig(const bamdalf_vcf *source, const char *name, const char **length, const char **md5) {
+    *length = NULL;
+    *md5 = NULL;
+    int id = bcf_hdr_name2id(source->header, name);
+    if (id < 0 || id >= source->declared_contigs) return tbx_name2id(source->index, name) >= 0;
+    bcf_hrec_t *declaration = bcf_hdr_id2hrec(source->header, BCF_DT_CTG, 0, id);
+    *length = contig_field(declaration, "length");
+    *md5 = contig_field(declaration, "md5");
+    return 1;
 }

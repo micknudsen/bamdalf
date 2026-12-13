@@ -20,5 +20,30 @@ final class VCFFile: @unchecked Sendable {
         isEmpty = empty != 0
     }
 
+    func validate(contigs: [ReferenceSequence]) throws {
+        if isEmpty && bamdalf_vcf_has_declarations(handle) == 0 { return }
+        var sharesName = false
+        for contig in contigs {
+            var length: UnsafePointer<CChar>?
+            var md5: UnsafePointer<CChar>?
+            guard bamdalf_vcf_contig(handle, contig.name, &length, &md5) != 0 else { continue }
+            sharesName = true
+            if let length = headerValue(length), Int64(length) != contig.length {
+                throw FileOpenError(fileURL: url, message: "Contig ‘\(contig.name)’ has length \(length) in the VCF and \(contig.length) in the viewer.")
+            }
+            if let digest = headerValue(md5), let expected = contig.m5,
+               digest.caseInsensitiveCompare(expected) != .orderedSame {
+                throw FileOpenError(fileURL: url, message: "The VCF checksum for ‘\(contig.name)’ differs from the viewer’s sequence checksum.")
+            }
+        }
+        guard sharesName else {
+            throw FileOpenError(fileURL: url, message: "The VCF and the viewer have no contig names in common.")
+        }
+    }
+
+    private func headerValue(_ field: UnsafePointer<CChar>?) -> String? {
+        field.map { String(cString: $0).trimmingCharacters(in: CharacterSet(charactersIn: "\"")) }
+    }
+
     deinit { bamdalf_vcf_close(handle) }
 }
