@@ -8,7 +8,7 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
     private let message = WorkspaceMessage(labelWithString: "")
     private let referenceField = NSTextField()
     private let vcfName = NSTextField(labelWithString: "")
-    private let variantMessage = NSTextField(labelWithString: "No records in this VCF")
+    private let variants = GenomicVariantView(frame: .zero)
     private let variantHeight: NSLayoutConstraint
     private let intervalField = NSTextField()
     private let panLeftButton = NSButton()
@@ -47,7 +47,7 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         self.referenceCreation = referenceCreation ?? ReferenceCreationController(presentPanel: presentReferencePanel)
         self.presentFilePanel = presentReferencePanel
         self.session = session
-        variantHeight = variantMessage.heightAnchor.constraint(equalToConstant: 0)
+        variantHeight = variants.heightAnchor.constraint(equalToConstant: 0)
         referenceRowHeight = referenceRow.heightAnchor.constraint(equalToConstant: 0)
         coverageHeight = coverage.heightAnchor.constraint(equalToConstant: 0)
         let window = NSWindow(
@@ -195,14 +195,12 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
             referenceRow.topAnchor.constraint(equalTo: ruler.bottomAnchor),
             referenceRowHeight,
         ])
-        variantMessage.setAccessibilityLabel("Variant track")
-        variantMessage.textColor = .secondaryLabelColor
-        variantMessage.translatesAutoresizingMaskIntoConstraints = false
-        workspace.addSubview(variantMessage)
+        variants.translatesAutoresizingMaskIntoConstraints = false
+        workspace.addSubview(variants)
         NSLayoutConstraint.activate([
-            variantMessage.leadingAnchor.constraint(equalTo: ruler.leadingAnchor),
-            variantMessage.trailingAnchor.constraint(equalTo: ruler.trailingAnchor),
-            variantMessage.topAnchor.constraint(equalTo: referenceRow.bottomAnchor),
+            variants.leadingAnchor.constraint(equalTo: ruler.leadingAnchor),
+            variants.trailingAnchor.constraint(equalTo: ruler.trailingAnchor),
+            variants.topAnchor.constraint(equalTo: referenceRow.bottomAnchor),
             variantHeight,
         ])
         coverage.translatesAutoresizingMaskIntoConstraints = false
@@ -210,7 +208,7 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         NSLayoutConstraint.activate([
             coverage.leadingAnchor.constraint(equalTo: ruler.leadingAnchor),
             coverage.trailingAnchor.constraint(equalTo: ruler.trailingAnchor),
-            coverage.topAnchor.constraint(equalTo: variantMessage.bottomAnchor),
+            coverage.topAnchor.constraint(equalTo: variants.bottomAnchor),
             coverageHeight,
         ])
         alignmentScroll.hasHorizontalScroller = false
@@ -466,8 +464,8 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         vcfName.stringValue = vcf?.url.lastPathComponent ?? ""
         vcfName.toolTip = vcf?.url.lastPathComponent
         vcfName.isHidden = vcf == nil
-        variantMessage.isHidden = vcf?.isEmpty != true
-        variantHeight.constant = variantMessage.isHidden ? 0 : 20
+        variants.show(session.variantTrack, in: presentation)
+        variantHeight.constant = variants.isHidden ? 0 : 20
         window?.title = presentation.windowTitle
         message.stringValue = presentation.message
         intervalField.isHidden = !presentation.intervalEntryAvailable
@@ -487,8 +485,9 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         default: "Loading alignments"
         }
         loadingIndicator.setAccessibilityLabel(loadingLabel)
-        referenceRowHeight.constant = presentation.referenceURL == nil ? 0 : 18
-        referenceRow.isHidden = presentation.referenceURL == nil || presentation.target == nil
+        let collapseReference = session.variantTrack != nil && presentation.target?.referenceScale(in: ruler.bounds.width) == nil
+        referenceRowHeight.constant = presentation.referenceURL == nil || collapseReference ? 0 : 18
+        referenceRow.isHidden = referenceRowHeight.constant == 0 || presentation.target == nil
         referenceRow.presentation = presentation
         coverageHeight.constant = presentation.coverage == nil ? 0 : GenomicCoverageView.legendHeight + GenomicCoverageView.plotHeight
         coverage.isHidden = presentation.coverage == nil

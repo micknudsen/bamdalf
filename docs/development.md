@@ -68,6 +68,13 @@ sheet. The header shows the selected VCF filename. A header-only file displays
 **No records in this VCF**. Opening another VCF replaces the callset after
 the new file opens successfully. **File → Close VCF** removes the callset.
 
+Through 10,000 visible bases, the variant track shows substitutions in one
+row across all samples. Solid blue bars span the changed reference bases,
+including calls with a named filter or missing filter status. The track
+follows interval entry, pan, zoom and resize. An interval with no overlapping
+records displays **No VCF records in view**. Wider intervals display
+**Zoom in to see variants**.
+
 A targeted VCF can open when at least one contig declared in its header or
 listed in the selected index matches a navigable contig by exact name.
 The reference bundle supplies those names when open, otherwise the BAM

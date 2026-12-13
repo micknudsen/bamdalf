@@ -255,3 +255,47 @@ int bamdalf_vcf_contig(const bamdalf_vcf *source, const char *name, const char *
     *md5 = contig_field(declaration, "md5");
     return 1;
 }
+
+struct bamdalf_vcf_query {
+    bamdalf_vcf *source;
+    hts_itr_t *iterator;
+    kstring_t line;
+};
+
+bamdalf_vcf_query *bamdalf_vcf_query_open(bamdalf_vcf *source, const char *name, int64_t start, int64_t end) {
+    bamdalf_vcf_query *query = calloc(1, sizeof(*query));
+    if (!query) return NULL;
+    query->source = source;
+    int tid = tbx_name2id(source->index, name);
+    if (tid >= 0) {
+        query->iterator = tbx_itr_queryi(source->index, tid, start, end);
+        if (!query->iterator) {
+            free(query);
+            return NULL;
+        }
+    }
+    return query;
+}
+
+int bamdalf_vcf_query_next(bamdalf_vcf_query *query, const char **line) {
+    if (!query->iterator) return -1; // No records indexed on this contig.
+    int status = tbx_itr_next(query->source->file, query->source->index, query->iterator, &query->line);
+    if (status < 0) return status;
+    // Expose the fixed site fields through FILTER; INFO and the sample columns
+    // can be arbitrarily large and are not needed to draw sites.
+    char *field = query->line.s;
+    for (int i = 0; i < 7; ++i) {
+        field = strchr(field, '\t');
+        if (!field) return -2;
+        ++field;
+    }
+    field[-1] = '\0';
+    *line = query->line.s;
+    return 0;
+}
+
+void bamdalf_vcf_query_close(bamdalf_vcf_query *query) {
+    hts_itr_destroy(query->iterator);
+    free(query->line.s);
+    free(query);
+}
