@@ -7,11 +7,43 @@ enum VariantTrackContent {
 }
 
 @MainActor
-final class GenomicVariantView: NSView {
+final class GenomicVariantView: GenomicTrackView {
     private(set) var showsOmissionNotice = false
     private let message = NSTextField(labelWithString: "")
-    private var spans: [InspectedSpan] = []
-    private var insertionFractions: [CGFloat] = []
+    private var selectedSite: VariantSite.ID?
+    var inspect: ((VariantSite) -> Void)?
+    private var sites: [VariantSite] = []
+    private var markers: [(site: Int, shape: Shape)] = []
+
+    private enum Shape {
+        case bar(InspectedSpan)
+        case insertion(CGFloat)
+
+        init?(_ marker: VariantMarker, in presentation: ViewerPresentation) {
+            switch marker {
+            case .bar(let interval):
+                guard let span = InspectedSpan(interval, in: presentation) else { return nil }
+                self = .bar(span)
+            case .insertion(let after):
+                guard let target = presentation.target else { return nil }
+                let width = Double(target.end - target.start + 1)
+                let offset = Double(after - target.start) + 1 - presentation.previewOffsetInBases
+                guard (0...width).contains(offset) else { return nil }
+                self = .insertion(CGFloat(offset / width))
+            }
+        }
+
+        func rectangles(in bounds: NSRect) -> [NSRect] {
+            switch self {
+            case .bar(let span): return [span.bar(in: bounds)]
+            case .insertion(let fraction):
+                let x = (fraction * bounds.width).rounded()
+                return [NSRect(x: x - 1, y: bounds.midY - 5, width: 2, height: 10),
+                        NSRect(x: x - 3, y: bounds.midY - 6, width: 6, height: 2),
+                        NSRect(x: x - 3, y: bounds.midY + 4, width: 6, height: 2)]
+            }
+        }
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -31,25 +63,25 @@ final class GenomicVariantView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
 
-    func show(_ content: VariantTrackContent?, in presentation: ViewerPresentation) {
+    func show(_ content: VariantTrackContent?, in presentation: ViewerPresentation, selected: VariantSite.ID?) {
         isHidden = content == nil
-        spans = []
-        insertionFractions = []
+        self.presentation = presentation
+        selectedSite = selected
+        sites = []
+        markers = []
         var status: String?
         showsOmissionNotice = false
         switch content {
         case .message(let text):
             status = text
         case .markers(let region):
-            spans = region.bars.compactMap { InspectedSpan($0, in: presentation) }
-            if let target = presentation.target {
-                let width = Double(target.end - target.start + 1)
-                insertionFractions = region.insertionBoundaries.compactMap { after in
-                    let offset = Double(after - target.start) + 1 - presentation.previewOffsetInBases
-                    return (0...width).contains(offset) ? CGFloat(offset / width) : nil
+            sites = region.sites
+            for (index, site) in sites.enumerated() {
+                for marker in site.markers {
+                    if let shape = Shape(marker, in: presentation) { markers.append((index, shape)) }
                 }
             }
-            if spans.isEmpty && insertionFractions.isEmpty {
+            if markers.isEmpty {
                 if region.hasUnsupportedAlleles { status = "Only unsupported variants in view" }
                 else if !region.hasOverlappingRecords { status = "No VCF records in view" }
             } else {
@@ -63,17 +95,22 @@ final class GenomicVariantView: NSView {
         needsDisplay = true
     }
 
+    override func inspectionAction(at point: NSPoint) -> (() -> Void)? {
+        guard let hit = markers.first(where: { $0.shape.rectangles(in: bounds).contains { $0.contains(point) } }),
+              let inspect else { return nil }
+        let site = sites[hit.site]
+        return { inspect(site) }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         NSColor.systemBlue.setFill()
-        for span in spans {
-            let bar = span.bar(in: bounds)
-            if bar.intersects(dirtyRect) { bar.fill() }
-        }
-        for fraction in insertionFractions {
-            let x = (fraction * bounds.width).rounded()
-            NSRect(x: x - 1, y: bounds.midY - 5, width: 2, height: 10).fill()
-            for cap in [bounds.midY - 6, bounds.midY + 4] {
-                NSRect(x: x - 3, y: cap, width: 6, height: 2).fill()
+        for marker in markers {
+            let rects = marker.shape.rectangles(in: bounds)
+            for rect in rects where rect.intersects(dirtyRect) { rect.fill() }
+            if sites[marker.site].id == selectedSite {
+                let outline = rects.reduce(NSRect.null) { $0.union($1) }.insetBy(dx: -1.5, dy: -1.5)
+                NSColor.controlAccentColor.setStroke()
+                NSBezierPath(rect: outline).stroke()
             }
         }
     }

@@ -65,6 +65,11 @@ final class PileupInspectorView: NSView {
         mate.isHidden = true
         heading.toolTip = nil
         switch inspection {
+        case .variant(let site):
+            mode.stringValue = "Variant"
+            heading.stringValue = site.heading
+            heading.toolTip = site.heading
+            detail.stringValue = site.records.map(\.detail).joined(separator: "\n")
         case .depth(let depth):
             mode.stringValue = "Depth"
             heading.stringValue = depth.heading

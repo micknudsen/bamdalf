@@ -4,7 +4,7 @@
 ##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
 #CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	TUMOR	NORMAL
 chr1	5	.	A	T	50	PASS	.	GT	1/1	0/0
-chr1	100	.	C	T	60	PASS	.	GT	0/1	0/0
+chr1	100	multi	C	T,G	60	PASS	.	GT	0/1	0/0
 chr1	103	.	AACC	ATGC	12	LowQual	.	GT	1/1	0/0
 chr1	118	.	T	G	.	.	.	GT	0/0	1/1
 chr1	10000	.	T	A	60	PASS	.	GT	0/1	0/0

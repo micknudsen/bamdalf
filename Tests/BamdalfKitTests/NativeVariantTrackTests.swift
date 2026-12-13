@@ -73,6 +73,116 @@ extension NativeVCFOpenTests {
         return try InspectionWindow(session: session) { _, _, choose in choose(vcf) }
     }
 
+    @Test func clickingDeletedBasesShowsTheOriginalVCFRecord() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try await indelWindow(files)
+        defer { viewer.window.close() }
+        try await viewer.enterInterval("chr1:91-128")
+        try await viewer.openVCF(expectingFilename: "indels.vcf.gz")
+        let track = try viewer.variantTrack()
+        try await waitForView { (try? blueColumns(track, in: viewer).contains(168)) == true }
+        for base: Int64 in [101, 102] {
+            try viewer.click(base, in: track)
+            try await viewer.expectPanel("chr1:100 · ATG → A", "ALT A · ID . · QUAL 50 · FILTER PASS")
+            #expect(viewer.hasLabel("Variant"))
+            let close = try viewer.closeButton()
+            _ = close.sendAction(close.action!, to: close.target)
+        }
+    }
+
+    @Test func splitAndMultiallelicRecordsShareOneSiteSummary() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        var selection = try files.callset("substitutions", named: "multi.vcf.gz", indexes: ["tbi"])
+        let viewer = try InspectionWindow(session: await files.openedSession(fixture: "indels")) { _, _, choose in choose(selection) }
+        defer { viewer.window.close() }
+        try await viewer.enterInterval("chr1:91-128")
+        try await viewer.openVCF(expectingFilename: "multi.vcf.gz")
+        let track = try viewer.variantTrack()
+        try await waitForView { (try? blueColumns(track, in: viewer).contains(152)) == true }
+        try viewer.click(100, in: track)
+        let summary = "chr1:100 · C → T, G"
+        try await viewer.expectPanel(summary, "ALT T,G · ID multi · QUAL 60 · FILTER PASS")
+        selection = try files.callset("split-sites", named: "split.vcf.gz", indexes: ["csi"])
+        try await viewer.openVCF(expectingFilename: "split.vcf.gz")
+        try await waitForView { (try? blueColumns(track, in: viewer)) == Array(144..<160) }
+        try viewer.click(100, in: track)
+        try await viewer.expectPanel(summary, "ALT T · ID first · QUAL 60 · FILTER PASS\nALT G · ID second · QUAL 12 · FILTER LowQual")
+    }
+
+    @Test func selectingAnInsertionHighlightsItAndSwitchesTheSharedInspector() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try await indelWindow(files)
+        defer { viewer.window.close() }
+        try await viewer.enterInterval("chr1:305-342")
+        try await viewer.openVCF(expectingFilename: "indels.vcf.gz")
+        let track = try viewer.variantTrack()
+        try await waitForView { (try? blueColumns(track, in: viewer)) == [79, 80] }
+        // The insertion occupies the boundary after 309. Its padding base is eight points left.
+        try viewer.click(309, in: track)
+        try await viewer.finishGesture()
+        #expect(!viewer.hasLabel("Variant"))
+        try viewer.click(309, in: track, xOffset: 8)
+        try await viewer.expectPanel("chr1:309 · A → AT", "ALT AT,<DEL> · ID . · QUAL 4 · FILTER LowQual")
+        func hasHighlight() throws -> Bool {
+            let image = try renderTrackBitmap(in: track, window: viewer.window, height: 20)
+            // The highlight extends beyond the blue stem and caps.
+            return (0..<4).contains { (image.colorAt(x: 80, y: $0)?.alphaComponent ?? 0) > 0.9 }
+        }
+        #expect(try hasHighlight())
+        try viewer.click(309, in: viewer.coverageTrack())
+        try await waitForView { viewer.hasLabel("Depth") && viewer.hasLabel("chr1:309") }
+        #expect(try !hasHighlight())
+        try await viewer.enterInterval("chr1:105-142")
+        try await waitForView { (try? blueColumns(track, in: viewer).contains(79)) == true }
+        try viewer.click(115, in: track)
+        try await viewer.expectPanel("chr1:114 · TC → T", "ALT T · ID . · QUAL . · FILTER .")
+        try viewer.click(115, in: viewer.stack, y: 9)
+        try await waitForView { viewer.hasLabel("Alignment") && viewer.hasLabel("one-base") }
+        try viewer.click(109, in: track, xOffset: 8)
+        try await viewer.expectPanel("chr1:109 · A → AT", "ALT AT · ID . · QUAL 5 · FILTER LowQual")
+        #expect(!viewer.hasLabel("Alignment"))
+    }
+
+    @Test func variantInspectionBelongsToTheSuccessfullyOpenedVCF() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        var selection = try files.callset("substitutions", named: "original.vcf.gz", indexes: ["tbi"])
+        let session = ViewerSession()
+        let reference = try files.reference("assembly.bref", fasta: ">chr1\n" + String(repeating: "A", count: 30000))
+        await session.openReference(reference)
+        let viewer = try InspectionWindow(session: session) { _, _, choose in choose(selection) }
+        defer { viewer.window.close() }
+        try await viewer.enterInterval("chr1:91-128")
+        try await viewer.openVCF(expectingFilename: "original.vcf.gz")
+        let track = try viewer.variantTrack()
+        try await waitForView { (try? blueColumns(track, in: viewer).contains(152)) == true }
+        try viewer.click(100, in: track)
+        let summary = "chr1:100 · C → T, G"
+        let original = "ALT T,G · ID multi · QUAL 60 · FILTER PASS"
+        try await viewer.expectPanel(summary, original)
+        selection = try files.callset("panel-length", named: "conflict.vcf.gz", indexes: ["tbi"])
+        try viewer.fileCommand("Open VCF…")
+        #expect(try await viewer.vcfOpenError().contains("chr1"))
+        #expect(viewer.hasLabel("original.vcf.gz"))
+        try await viewer.expectPanel(summary, original)
+        selection = try files.callset("split-sites", named: "replacement.vcf.gz", indexes: ["csi"])
+        try viewer.click(100, in: track)
+        try await viewer.openVCF(expectingFilename: "replacement.vcf.gz")
+        try await viewer.finishGesture()
+        #expect(!viewer.hasLabel("Variant"))
+        try viewer.click(100, in: track)
+        try await viewer.expectPanel(summary, "ALT T · ID first · QUAL 60 · FILTER PASS\nALT G · ID second · QUAL 12 · FILTER LowQual")
+        try viewer.click(100, in: track)
+        try viewer.fileCommand("Close VCF")
+        try await viewer.finishGesture()
+        #expect(!viewer.hasLabel("Variant"))
+        #expect(!viewer.hasLabel("replacement.vcf.gz"))
+        #expect(try viewer.intervalField.stringValue == "chr1:91-128")
+    }
+
     @Test func deletionsMatchTheAlignmentAndExcludeUnchangedPadding() async throws {
         let files = try FixtureFiles()
         defer { files.remove() }

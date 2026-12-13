@@ -10,6 +10,7 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
     private let vcfName = NSTextField(labelWithString: "")
     private let omissionNotice = NSTextField(labelWithString: "Unsupported variants omitted")
     private let filenameBelowIntervalError: NSLayoutConstraint
+    private var displayedVCF: ObjectIdentifier?
     private let variants = GenomicVariantView(frame: .zero)
     private let variantHeight: NSLayoutConstraint
     private let intervalField = NSTextField()
@@ -250,10 +251,11 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         zoomInButton.target = self
         inspector.closeButton.target = self
         inspector.closeButton.action = #selector(closeInspection)
+        variants.inspect = { [weak session] in session?.inspect($0) }
         coverage.inspect = { [weak session] in session?.inspect($0) }
         coverage.inspectGroup = { [weak session] in session?.inspect($0) }
         alignmentStack.inspect = { [weak session] in session?.inspect($0) }
-        for track in [alignmentStack, coverage] as [GenomicTrackView] {
+        for track in [alignmentStack, coverage, variants] as [GenomicTrackView] {
             track.canNavigate = { [weak self] in
                 guard let self else { return false }
                 return self.session.presentation.target != nil && !self.session.presentation.isOpening
@@ -442,6 +444,7 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
     }
 
     @objc private func closeInspection() {
+        variants.cancelPendingClick()
         coverage.cancelPendingClick()
         alignmentStack.cancelPendingClick()
         session.closeInspection()
@@ -475,10 +478,16 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         if !referenceField.stringValue.utf8.elementsEqual(name.utf8) { referenceField.stringValue = name }
         referenceField.toolTip = presentation.referenceURL?.lastPathComponent
         let vcf = session.selectedVCF
+        let vcfID = vcf.map(ObjectIdentifier.init)
+        if displayedVCF != vcfID {
+            variants.cancelPendingClick()
+            displayedVCF = vcfID
+        }
         vcfName.stringValue = vcf?.url.lastPathComponent ?? ""
         vcfName.toolTip = vcf?.url.lastPathComponent
         vcfName.isHidden = vcf == nil
-        variants.show(session.variantTrack, in: presentation)
+        let selectedSite: VariantSite.ID? = if case .variant(let site) = session.inspection { site.id } else { nil }
+        variants.show(session.variantTrack, in: presentation, selected: selectedSite)
         omissionNotice.isHidden = !variants.showsOmissionNotice
         filenameBelowIntervalError.isActive = variants.showsOmissionNotice
         variantHeight.constant = variants.isHidden ? 0 : 20
