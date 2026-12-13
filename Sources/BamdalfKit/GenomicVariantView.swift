@@ -49,12 +49,11 @@ final class GenomicVariantView: NSView {
                     return (0...width).contains(offset) ? CGFloat(offset / width) : nil
                 }
             }
-            if region.hasUnsupportedAlleles {
-                if spans.isEmpty && insertionFractions.isEmpty {
-                    status = "Only unsupported variants in view"
-                } else {
-                    showsOmissionNotice = true
-                }
+            if spans.isEmpty && insertionFractions.isEmpty {
+                if region.hasUnsupportedAlleles { status = "Only unsupported variants in view" }
+                else if !region.hasOverlappingRecords { status = "No VCF records in view" }
+            } else {
+                showsOmissionNotice = region.hasUnsupportedAlleles
             }
         case .loading, nil:
             break

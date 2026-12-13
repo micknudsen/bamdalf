@@ -1278,8 +1278,7 @@ public final class ViewerSession {
         variantRead = Task { [weak self] in
             let content: VariantTrackContent
             do {
-                let region = try await file.variants(in: interval)
-                content = region.hasRecords ? .markers(region) : .message("No VCF records in view")
+                content = .markers(try await file.variants(in: interval))
             } catch {
                 content = .message("Could not load variants for this interval")
             }

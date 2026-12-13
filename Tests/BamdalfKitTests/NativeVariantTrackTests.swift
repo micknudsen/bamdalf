@@ -139,6 +139,25 @@ extension NativeVCFOpenTests {
         }
     }
 
+    @Test func fractionalPanPastAnInsertionShowsTheEmptyInterval() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try await indelWindow(files)
+        defer { viewer.window.close() }
+        try await viewer.enterInterval("chr1:110-112")
+        try await viewer.openVCF(expectingFilename: "indels.vcf.gz")
+        let track = try viewer.variantTrack()
+        try await waitForView { (try? blueColumns(track, in: viewer)) == [0] }
+        let down = try viewer.event(.leftMouseDown, position: 111)
+        let drag = try viewer.event(.leftMouseDragged, position: 111, xOffset: -50)
+        let up = try viewer.event(.leftMouseUp, position: 111, xOffset: -50)
+        viewer.stack.mouseDown(with: down)
+        viewer.stack.mouseDragged(with: drag)
+        defer { viewer.stack.mouseUp(with: up) }
+        try await waitForView { viewer.hasLabel("No VCF records in view") }
+        #expect(try blueColumns(track, in: viewer).isEmpty)
+    }
+
     @Test func omittedAllelesAreExplainedAtTheCurrentLocus() async throws {
         let files = try FixtureFiles()
         defer { files.remove() }

@@ -1,7 +1,7 @@
 import Foundation
 
 struct VariantRegion: Sendable {
-    private(set) var hasRecords = false
+    private(set) var hasOverlappingRecords = false
     private(set) var hasUnsupportedAlleles = false
     private(set) var bars: [GenomicInterval] = []
     /// One-based reference position immediately before each insertion (zero before the first base).
@@ -14,7 +14,6 @@ struct VariantRegion: Sendable {
         guard neighbor.addRecord(line, on: interval.reference) else { return false }
         for boundary in neighbor.insertionBoundaries where boundary == interval.start - 1 || boundary == interval.end {
             insertionBoundaries.append(boundary)
-            hasRecords = true
         }
         return true
     }
@@ -24,7 +23,7 @@ struct VariantRegion: Sendable {
         guard fields.count == 7, let position = Int64(fields[1]), position >= 1 else { return false }
         let reference = Array(fields[3].uppercased().utf8)
         guard !reference.isEmpty, Int64(reference.count - 1) <= Int64.max - position else { return false }
-        hasRecords = true
+        hasOverlappingRecords = true
         for allele in fields[4].split(separator: ",", omittingEmptySubsequences: false) {
             let alternate = Array(allele.uppercased().utf8)
             guard !alternate.isEmpty, alternate != reference,
