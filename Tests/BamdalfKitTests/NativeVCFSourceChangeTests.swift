@@ -14,8 +14,7 @@ extension NativeVCFOpenTests {
         defer { viewer.window.close() }
         await viewer.controller.openBAM(at: tumor)
         if withReference { await viewer.session.openReference(try files.panelReference()) }
-        try viewer.fileCommand("Open VCF…")
-        try await waitForView { viewer.hasLabel("tumor.vcf.gz") }
+        try await viewer.openVCF(expectingFilename: "tumor.vcf.gz")
         try await viewer.enterInterval("chr1:91-128")
         await viewer.controller.openBAM(at: normal)
         #expect(viewer.window.title == "normal.bam — bamdalf")
@@ -39,8 +38,7 @@ extension NativeVCFOpenTests {
         defer { viewer.window.close() }
         await viewer.controller.openBAM(at: tumor)
         if replacingReference { await viewer.session.openReference(try files.panelReference()) }
-        try viewer.fileCommand("Open VCF…")
-        try await waitForView { viewer.hasLabel("tumor.vcf.gz") }
+        try await viewer.openVCF(expectingFilename: "tumor.vcf.gz")
         try await viewer.enterInterval("chr1:91-128")
         try viewer.click(102, in: viewer.stack)
         let referenceDetail = replacingReference ? " · Reference A" : ""
@@ -74,8 +72,7 @@ extension NativeVCFOpenTests {
         defer { viewer.window.close() }
         if withBAM { await viewer.controller.openBAM(at: try files.alignment("normal", named: "normal.bam")) }
         await viewer.session.openReference(try files.panelReference())
-        try viewer.fileCommand("Open VCF…")
-        try await waitForView { viewer.hasLabel("chr2.vcf.gz") }
+        try await viewer.openVCF(expectingFilename: "chr2.vcf.gz")
         try await viewer.enterInterval("chr2:51-60")
         let title = withBAM ? "normal.bam — bamdalf" : "bamdalf"
 
@@ -107,8 +104,7 @@ extension NativeVCFOpenTests {
         defer { viewer.window.close() }
         await viewer.controller.openBAM(at: try files.alignment("normal", named: "normal.bam"))
         await viewer.session.openReference(try files.panelReference())
-        try viewer.fileCommand("Open VCF…")
-        try await waitForView { viewer.hasLabel("panel.vcf.gz") }
+        try await viewer.openVCF(expectingFilename: "panel.vcf.gz")
         try await viewer.enterInterval("chr2:51-60")
         try viewer.fileCommand("Close Reference")
         try await viewer.waitForFileAction()
@@ -120,6 +116,11 @@ extension NativeVCFOpenTests {
 }
 
 private extension InspectionWindow {
+    func openVCF(expectingFilename filename: String) async throws {
+        try fileCommand("Open VCF…")
+        try await waitForView { hasLabel(filename) }
+    }
+
     func fileCommand(_ title: String) throws {
         let menu = controller.makeFileMenu()
         let item = try #require(menu.item(withTitle: title))

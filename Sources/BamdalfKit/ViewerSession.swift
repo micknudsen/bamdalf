@@ -316,24 +316,36 @@ public final class ViewerSession {
         }
     }
 
-    /// Returns the conflict when closing just the reference would strand the open VCF.
-    @discardableResult
-    public func closeReference() -> String? {
-        guard selectedReference != nil else { return nil }
-        if let selectedVCF {
-            guard let bam else {
-                return "Closing the reference would leave \(selectedVCF.url.lastPathComponent) without a BAM or reference."
+    public func closeReference(confirmCloseBoth: (_ reason: String, _ closeBoth: @escaping @MainActor () -> Void) -> Void = { _, _ in }) {
+        guard let reference = selectedReference else { return }
+        if let vcf = selectedVCF, let conflict = conflictAfterClosingReference(with: vcf) {
+            let previousBAM = bam
+            confirmCloseBoth(conflict) { [weak self] in
+                guard let self, selectedReference === reference, selectedVCF === vcf, bam === previousBAM else { return }
+                closeVCF()
+                removeReference()
             }
-            do {
-                try selectedVCF.validate(contigs: bam.references)
-            } catch {
-                return "Closing the reference would use \(bam.url.lastPathComponent) for coordinates. \(error.localizedDescription)"
-            }
+        } else {
+            removeReference()
         }
+    }
+
+    private func conflictAfterClosingReference(with vcf: VCFFile) -> String? {
+        guard let bam else {
+            return "Closing the reference would leave \(vcf.url.lastPathComponent) without a BAM or reference."
+        }
+        do {
+            try vcf.validate(contigs: bam.references)
+            return nil
+        } catch {
+            return "Closing the reference would use \(bam.url.lastPathComponent) for coordinates. \(error.localizedDescription)"
+        }
+    }
+
+    private func removeReference() {
         openingID = UUID()
         try? referenceAccess.select(nil) { selectedReference = nil }
         _ = refreshReference()
-        return nil
     }
 
     private func refreshReference() -> Task<Void, Never>? {
