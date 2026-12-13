@@ -77,6 +77,13 @@ For every shared name, the viewer checks the declared VCF length and
 open files, interval, and inspection in place. An indexed header-only VCF
 with no contig declarations can open without a name comparison.
 
+Switching BAMs with a compatible VCF open keeps the VCF filename visible
+and retains the interval when it fits. If the locus falls outside the new
+coordinates, the viewer returns to **Enter a genomic interval**.
+**File → Close Reference** keeps the VCF when the remaining BAM supports it.
+If the VCF depends on the reference, choose **Close Both** to close the
+reference and VCF while keeping any BAM, or **Cancel** to keep browsing.
+
 Use **File → Create Reference…** with or without a BAM to open one creation
 form. Enter **Bundle name** and a local, uncompressed **FASTA** path, or use
 **Browse…**. An untouched name follows the FASTA filename without its final
