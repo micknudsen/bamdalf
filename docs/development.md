@@ -95,6 +95,12 @@ alleles displays **Only unsupported variants in view**. An interval with no
 overlapping records displays **No VCF records in view**. Wider intervals
 display **Zoom in to see variants**.
 
+If a regional VCF read fails, the track shows **Could not load variants for
+this interval** and clears its markers and omission notice. The VCF stays open,
+and you can inspect the loaded reference or BAM and navigate to another interval.
+A failed required BAM or reference read restores the previous successful view,
+including the variant track for the restored interval.
+
 A targeted VCF can open when at least one contig declared in its header or
 listed in the selected index matches a navigable contig by exact name.
 The reference bundle supplies those names when open, otherwise the BAM

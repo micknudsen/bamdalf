@@ -1,0 +1,7 @@
+##fileformat=VCFv4.3
+##contig=<ID=chr1,length=30000>
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO
+chr1	110	partial	A	C	10	PASS	.
+chr1	111	missing-alt	A		20	PASS	.
+chr1	210	recovered	G	C	50	PASS	.
+chr1	309	mixed	A	T,<DEL>	60	PASS	.
