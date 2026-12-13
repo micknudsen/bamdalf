@@ -85,13 +85,15 @@ struct VariantRegion: Sendable {
 
     mutating func add(_ line: String, in interval: GenomicInterval, overlaps: Bool) -> Bool {
         let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
-        guard fields.count == 7, let position = Int64(fields[1]), position >= 1 else { return false }
+        guard fields.count == 7, fields.allSatisfy({ !$0.isEmpty }),
+              let position = Int64(fields[1]), position >= 1 else { return false }
         let reference = Array(fields[3].uppercased().utf8)
-        guard !reference.isEmpty, Int64(reference.count - 1) <= Int64.max - position else { return false }
+        guard Int64(reference.count - 1) <= Int64.max - position else { return false }
         if overlaps { hasOverlappingRecords = true }
         var markers: [VariantMarker] = []
         var alternates: [String] = []
         for allele in fields[4].split(separator: ",", omittingEmptySubsequences: false) {
+            guard !allele.isEmpty else { return false }
             let shapes = VariantMarker.markers(reference: reference, alternate: Array(allele.uppercased().utf8),
                                                contig: interval.reference, position: position)
             if shapes.isEmpty {

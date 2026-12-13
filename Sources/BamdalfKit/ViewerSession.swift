@@ -81,7 +81,10 @@ public final class ViewerSession {
         }
     }
     public var onPresentationChange: (@MainActor () -> Void)?
-    private var variantRead: Task<Void, Never>?
+    private(set) var variantRead: Task<Void, Never>?
+    var loadVariants: @Sendable (VCFFile, GenomicInterval) async throws -> VariantRegion = { file, interval in
+        try await file.variants(in: interval)
+    }
     private(set) var variantTrack: VariantTrackContent?
     private(set) var selectedVCF: VCFFile? {
         didSet {
@@ -1284,10 +1287,10 @@ public final class ViewerSession {
             return
         }
         variantTrack = .loading
-        variantRead = Task { [weak self] in
+        variantRead = Task { [weak self, loadVariants] in
             let content: VariantTrackContent
             do {
-                content = .markers(try await file.variants(in: interval))
+                content = .markers(try await loadVariants(file, interval))
             } catch {
                 content = .message("Could not load variants for this interval")
             }

@@ -266,7 +266,7 @@ extension NativeVCFOpenTests {
         try await viewer.expectPanel(summary, original)
         selection = try files.callset("panel-length", named: "conflict.vcf.gz", indexes: ["tbi"])
         try viewer.fileCommand("Open VCF…")
-        #expect(try await viewer.vcfOpenError().contains("chr1"))
+        #expect(try await viewer.dismissErrorAlert().contains("chr1"))
         #expect(viewer.hasLabel("original.vcf.gz"))
         try await viewer.expectPanel(summary, original)
         selection = try files.callset("split-sites", named: "replacement.vcf.gz", indexes: ["csi"])
@@ -429,7 +429,7 @@ extension NativeVCFOpenTests {
         return try InspectionWindow(session: session) { _, _, choose in choose(selection) }
     }
 
-    private func blueColumns(_ track: NSView, in viewer: InspectionWindow, y: Int? = nil) throws -> [Int] {
+    func blueColumns(_ track: NSView, in viewer: InspectionWindow, y: Int? = nil) throws -> [Int] {
         let image = try renderTrackBitmap(in: track, window: viewer.window, height: Int(track.bounds.height))
         return (0..<image.pixelsWide).filter { x in
             guard let color = image.colorAt(x: x, y: y ?? image.pixelsHigh / 2)?.usingColorSpace(.deviceRGB) else { return false }
@@ -492,7 +492,9 @@ private extension InspectionWindow {
     var visibleText: String {
         visibleViews(in: workspace).compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: "\n")
     }
+}
 
+extension InspectionWindow {
     func variantTrack() throws -> NSView {
         try #require(visibleViews(in: workspace).first { $0.accessibilityLabel() == "Variant track" })
     }

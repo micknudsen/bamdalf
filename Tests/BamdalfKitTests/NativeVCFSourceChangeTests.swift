@@ -54,7 +54,7 @@ extension NativeVCFOpenTests {
             selection = try files.alignment("opening", named: "other.bam")
             await viewer.controller.openBAM(at: selection)
         }
-        let error = try await viewer.vcfOpenError()
+        let error = try await viewer.dismissErrorAlert()
         #expect(error.contains("Could not open \(selection.lastPathComponent)"))
         #expect(error.contains("tumor.vcf.gz") && error.contains(replacingReference ? "chr1" : "contig"))
         #expect(viewer.window.title == "tumor.bam — bamdalf")

@@ -14,7 +14,7 @@ extension NativeVCFOpenTests {
         let viewer = try InspectionWindow(session: session) { _, _, choose in choose(panel) }
         defer { viewer.window.close() }
         try viewer.chooseVCF()
-        let message = try await viewer.vcfOpenError()
+        let message = try await viewer.dismissErrorAlert()
         #expect(message.contains("panel.vcf.gz") && message.contains("contig"))
         #expect(!viewer.hasLabel("panel.vcf.gz"))
         #expect(viewer.hasLabel("Enter a genomic interval"))
@@ -30,7 +30,7 @@ extension NativeVCFOpenTests {
         let viewer = try InspectionWindow(session: session) { _, _, choose in choose(panel) }
         defer { viewer.window.close() }
         try viewer.chooseVCF()
-        let message = try await viewer.vcfOpenError()
+        let message = try await viewer.dismissErrorAlert()
         #expect(message.contains("oversized") && message.contains("9223372036854775808"))
         #expect(message.contains("4 in the viewer"))
     }
@@ -54,7 +54,7 @@ extension NativeVCFOpenTests {
 
         selection = try files.callset("panel-length", named: "conflict.vcf.gz", indexes: ["csi"])
         try viewer.chooseVCF()
-        let message = try await viewer.vcfOpenError()
+        let message = try await viewer.dismissErrorAlert()
         for value in ["conflict.vcf.gz", "chr2", "800", "801"] { #expect(message.contains(value)) }
         #expect(viewer.hasLabel("original.vcf.gz") && viewer.hasLabel("Assembly"))
         #expect(viewer.window.title == "panel-reads.bam — bamdalf")
@@ -82,7 +82,7 @@ extension NativeVCFOpenTests {
 
         selection = try files.callset("panel-md5", named: "conflict.vcf.gz", indexes: ["tbi"])
         try viewer.chooseVCF()
-        let message = try await viewer.vcfOpenError()
+        let message = try await viewer.dismissErrorAlert()
         #expect(message.contains("chr2") && message.contains("conflict.vcf.gz"))
         #expect(message.lowercased().contains("checksum") || message.lowercased().contains("md5"))
         #expect(viewer.hasLabel("matching.vcf.gz"))
