@@ -8,10 +8,10 @@ private struct VCFContigConflict: LocalizedError {
 }
 
 /// Keeps the opened BGZF stream, header and the explicitly selected index together.
-final class VCFFile: @unchecked Sendable {
+actor VCFFile {
     let url: URL
     let isEmpty: Bool
-    private let handle: OpaquePointer
+    private let handle: VCFHandle
 
     init(_ url: URL, index: URL) throws {
         var message = [CChar](repeating: 0, count: 512)
@@ -22,17 +22,17 @@ final class VCFFile: @unchecked Sendable {
                                 message: message.withUnsafeBufferPointer { String(cString: $0.baseAddress!) })
         }
         self.url = url
-        self.handle = handle
+        self.handle = VCFHandle(handle)
         isEmpty = empty != 0
     }
 
-    func validate(contigs: [ReferenceSequence]) throws {
-        if isEmpty && bamdalf_vcf_has_declarations(handle) == 0 { return }
+    nonisolated func validate(contigs: [ReferenceSequence]) throws {
+        if isEmpty && bamdalf_vcf_has_declarations(handle.pointer) == 0 { return }
         var sharesName = false
         for contig in contigs {
             var length: UnsafePointer<CChar>?
             var md5: UnsafePointer<CChar>?
-            guard bamdalf_vcf_contig(handle, contig.name, &length, &md5) != 0 else { continue }
+            guard bamdalf_vcf_contig(handle.pointer, contig.name, &length, &md5) != 0 else { continue }
             sharesName = true
             if let length = headerValue(length), Int64(length) != contig.length {
                 throw VCFContigConflict(filename: url.lastPathComponent, reason: "Contig ‘\(contig.name)’ has length \(length) in the VCF and \(contig.length) in the viewer.")
@@ -47,9 +47,33 @@ final class VCFFile: @unchecked Sendable {
         }
     }
 
-    private func headerValue(_ field: UnsafePointer<CChar>?) -> String? {
+    private nonisolated func headerValue(_ field: UnsafePointer<CChar>?) -> String? {
         field.map { String(cString: $0).trimmingCharacters(in: CharacterSet(charactersIn: "\"")) }
     }
 
-    deinit { bamdalf_vcf_close(handle) }
+    func variants(in interval: GenomicInterval) throws -> VariantRegion {
+        try Task.checkCancellation()
+        guard let query = bamdalf_vcf_query_open(handle.pointer, interval.reference, interval.start, interval.end) else {
+            throw RegionalLoadError(interval: interval, message: "Could not query the selected VCF index.")
+        }
+        defer { bamdalf_vcf_query_close(query) }
+        var line: UnsafePointer<CChar>?
+        var result = VariantRegion()
+        while true {
+            try Task.checkCancellation()
+            let status = bamdalf_vcf_query_next(query, &line)
+            if status == -1 { return result }
+            guard status == 0, let line,
+                  result.add(String(cString: line), on: interval.reference) else {
+                throw RegionalLoadError(interval: interval, message: "Could not read the VCF interval.")
+            }
+        }
+    }
+}
+
+// Validation only reads the opened header and index names. The file actor serializes stream access.
+private final class VCFHandle: @unchecked Sendable {
+    let pointer: OpaquePointer
+    init(_ pointer: OpaquePointer) { self.pointer = pointer }
+    deinit { bamdalf_vcf_close(pointer) }
 }

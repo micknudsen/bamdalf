@@ -73,11 +73,21 @@ public struct ViewerPresentation {
 @MainActor
 public final class ViewerSession {
     public private(set) var presentation = ViewerPresentation() {
-        didSet { onPresentationChange?() }
+        didSet {
+            if oldValue.target != presentation.target || oldValue.visibleInterval != presentation.visibleInterval {
+                refreshVariants()
+            }
+            onPresentationChange?()
+        }
     }
     public var onPresentationChange: (@MainActor () -> Void)?
+    private var variantRead: Task<Void, Never>?
+    private(set) var variantTrack: VariantTrackContent?
     private(set) var selectedVCF: VCFFile? {
-        didSet { onPresentationChange?() }
+        didSet {
+            refreshVariants()
+            onPresentationChange?()
+        }
     }
     public private(set) var selectedReference: ReferenceBundle?
     let referenceAccess = ReferenceAccess()
@@ -1246,6 +1256,36 @@ public final class ViewerSession {
         } catch {
             guard openingID == request, !Task.isCancelled else { return }
             presentation.openError = error as? FileOpenError ?? FileOpenError(fileURL: url, message: error.localizedDescription)
+        }
+    }
+
+    private func refreshVariants() {
+        variantRead?.cancel()
+        variantRead = nil
+        variantTrack = nil
+        guard let file = selectedVCF else { return }
+        guard !file.isEmpty else {
+            variantTrack = .message("No records in this VCF")
+            return
+        }
+        guard let target = presentation.target, let interval = presentation.visibleInterval else { return }
+        // A fractional pan queries the partly visible neighbor without changing the zoom.
+        guard target.end - target.start < 10_000 else {
+            variantTrack = .message("Zoom in to see variants")
+            return
+        }
+        variantTrack = .markers([])
+        variantRead = Task { [weak self] in
+            let content: VariantTrackContent
+            do {
+                let region = try await file.variants(in: interval)
+                content = region.hasRecords ? .markers(region.substitutions) : .message("No VCF records in view")
+            } catch {
+                content = .message("Could not load variants for this interval")
+            }
+            guard !Task.isCancelled, let self else { return }
+            variantTrack = content
+            onPresentationChange?()
         }
     }
 

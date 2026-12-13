@@ -15,6 +15,13 @@ struct InspectedSpan {
         trailing = end / span
     }
 
+    func bar(in bounds: NSRect) -> NSRect {
+        let x = max(0, leading * bounds.width)
+        let width = min(bounds.width, trailing * bounds.width) - x
+        let left = width < 1 ? floor(x) : x
+        return NSRect(x: left, y: bounds.midY - 4, width: max(1, width), height: 8)
+    }
+
     func center(in width: CGFloat) -> CGFloat {
         min(width, max(0, (leading + trailing) * width / 2))
     }
