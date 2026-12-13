@@ -68,12 +68,17 @@ sheet. The header shows the selected VCF filename. A header-only file displays
 **No records in this VCF**. Opening another VCF replaces the callset after
 the new file opens successfully. **File → Close VCF** removes the callset.
 
-Through 10,000 visible bases, the variant track shows substitutions in one
-row across all samples. Solid blue bars span the changed reference bases,
-including calls with a named filter or missing filter status. The track
-follows interval entry, pan, zoom and resize. An interval with no overlapping
-records displays **No VCF records in view**. Wider intervals display
-**Zoom in to see variants**.
+Through 10,000 visible bases, the variant track shows explicit substitutions,
+deletions and insertions in one row across all samples. Solid blue bars cover
+the substituted or deleted reference bases, excluding unchanged padding. Blue
+I-shaped markers sit at insertion boundaries. Each alternate allele is
+evaluated independently, including calls with a named or missing filter.
+
+An interval with both supported and unsupported alleles shows **Unsupported
+variants omitted** beside the filename. An interval containing only unsupported
+alleles displays **Only unsupported variants in view**. An interval with no
+overlapping records displays **No VCF records in view**. Wider intervals
+display **Zoom in to see variants**.
 
 A targeted VCF can open when at least one contig declared in its header or
 listed in the selected index matches a navigable contig by exact name.

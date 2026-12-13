@@ -8,6 +8,8 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
     private let message = WorkspaceMessage(labelWithString: "")
     private let referenceField = NSTextField()
     private let vcfName = NSTextField(labelWithString: "")
+    private let omissionNotice = NSTextField(labelWithString: "Unsupported variants omitted")
+    private let mixedVCFHeader: NSLayoutConstraint
     private let variants = GenomicVariantView(frame: .zero)
     private let variantHeight: NSLayoutConstraint
     private let intervalField = NSTextField()
@@ -47,6 +49,7 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         self.referenceCreation = referenceCreation ?? ReferenceCreationController(presentPanel: presentReferencePanel)
         self.presentFilePanel = presentReferencePanel
         self.session = session
+        mixedVCFHeader = vcfName.topAnchor.constraint(equalTo: intervalError.bottomAnchor, constant: 2)
         variantHeight = variants.heightAnchor.constraint(equalToConstant: 0)
         referenceRowHeight = referenceRow.heightAnchor.constraint(equalToConstant: 0)
         coverageHeight = coverage.heightAnchor.constraint(equalToConstant: 0)
@@ -121,10 +124,18 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         vcfName.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         vcfName.translatesAutoresizingMaskIntoConstraints = false
         workspace.addSubview(vcfName)
+        omissionNotice.textColor = .secondaryLabelColor
+        omissionNotice.translatesAutoresizingMaskIntoConstraints = false
+        workspace.addSubview(omissionNotice)
+        // Give the notice and filename their own header line so both fit the minimum window.
+        let filenameInToolbar = vcfName.centerYAnchor.constraint(equalTo: intervalField.centerYAnchor)
+        filenameInToolbar.priority = .defaultLow
         NSLayoutConstraint.activate([
             vcfName.leadingAnchor.constraint(greaterThanOrEqualTo: referenceField.trailingAnchor, constant: 8),
             vcfName.trailingAnchor.constraint(equalTo: workspace.trailingAnchor, constant: -16),
-            vcfName.centerYAnchor.constraint(equalTo: intervalField.centerYAnchor),
+            filenameInToolbar,
+            omissionNotice.trailingAnchor.constraint(equalTo: vcfName.leadingAnchor, constant: -8),
+            omissionNotice.centerYAnchor.constraint(equalTo: vcfName.centerYAnchor),
         ])
         for (button, symbol, label, action) in [
             (panLeftButton, "arrow.left", "Pan left", #selector(panLeft(_:))),
@@ -183,8 +194,11 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         ])
         ruler.translatesAutoresizingMaskIntoConstraints = false
         workspace.addSubview(ruler)
+        let rulerBelowControls = ruler.topAnchor.constraint(equalTo: intervalError.bottomAnchor, constant: 12)
+        rulerBelowControls.priority = .defaultLow
         NSLayoutConstraint.activate([
-            ruler.topAnchor.constraint(equalTo: intervalError.bottomAnchor, constant: 12),
+            rulerBelowControls,
+            ruler.topAnchor.constraint(greaterThanOrEqualTo: vcfName.bottomAnchor, constant: 6),
             ruler.heightAnchor.constraint(equalToConstant: 68),
         ])
         referenceRow.translatesAutoresizingMaskIntoConstraints = false
@@ -464,6 +478,9 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         vcfName.stringValue = vcf?.url.lastPathComponent ?? ""
         vcfName.toolTip = vcf?.url.lastPathComponent
         vcfName.isHidden = vcf == nil
+        let showOmission = session.variantTrack?.showsOmissionNotice == true
+        omissionNotice.isHidden = !showOmission
+        mixedVCFHeader.isActive = showOmission
         variants.show(session.variantTrack, in: presentation)
         variantHeight.constant = variants.isHidden ? 0 : 20
         window?.title = presentation.windowTitle

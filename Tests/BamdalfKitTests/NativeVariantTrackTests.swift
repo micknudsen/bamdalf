@@ -67,6 +67,99 @@ extension NativeVCFOpenTests {
         #expect(!viewer.visibleViews(in: viewer.workspace).contains { $0.accessibilityLabel() == "Variant track" })
     }
 
+    private func indelWindow(_ files: FixtureFiles) async throws -> InspectionWindow {
+        let vcf = try files.callset("indels", named: "indels.vcf.gz", indexes: ["tbi"])
+        let session = try await files.openedSession(fixture: "indels")
+        return try InspectionWindow(session: session) { _, _, choose in choose(vcf) }
+    }
+
+    @Test func deletionsMatchTheReadAndExcludeUnchangedPadding() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try await indelWindow(files)
+        defer { viewer.window.close() }
+        try await viewer.enterInterval("chr1:111-148")
+        try await viewer.openVCF(expectingFilename: "indels.vcf.gz")
+        let track = try #require(viewer.visibleViews(in: viewer.workspace).first { $0.accessibilityLabel() == "Variant track" })
+        // 16 points per base. A deletion of base 115 has the same solid mark as an SNV.
+        try await waitForView { (try? blueColumns(track, in: viewer)) == Array(64..<80) }
+        try viewer.click(115, in: viewer.stack, y: 9)
+        try await viewer.expectPanel("one-base", "Primary · chr1:101–118 · Forward (+) · CIGAR 9M1I5M1D3M · MAPQ 60\nDeletion · chr1:115–115 · 1 bp · Clicked chr1:115")
+        try await viewer.enterInterval("chr1:211-248")
+        try await waitForView { (try? blueColumns(track, in: viewer)) == Array(64..<112) }
+        try viewer.click(216, in: viewer.stack, y: 9)
+        try await viewer.expectPanel("three-base", "Primary · chr1:201–220 · Forward (+) · CIGAR 9M3I5M3D3M · MAPQ 60\nDeletion · chr1:215–217 · 3 bp · Clicked chr1:216")
+        try await viewer.enterInterval("chr1:102-103")
+        // The deletion at 100 affects 101–102; its visible half and the SNV at 103 fill this view.
+        try await waitForView { (try? blueColumns(track, in: viewer)) == Array(0..<608) }
+    }
+
+    @Test func insertionsStayOnTheReadBoundaryAtBothLengths() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try await indelWindow(files)
+        defer { viewer.window.close() }
+        try await viewer.enterInterval("chr1:105-142")
+        try await viewer.openVCF(expectingFilename: "indels.vcf.gz")
+        let track = try #require(viewer.visibleViews(in: viewer.workspace).first { $0.accessibilityLabel() == "Variant track" })
+        for (start, name, sequence) in [(105, "one-base", "T"), (205, "three-base", "GCG")] {
+            try await viewer.enterInterval("chr1:\(start)-\(start + 37)")
+            // The first five bases occupy 80 points. The insertion stem straddles their right edge.
+            try await waitForView { (try? blueColumns(track, in: viewer).filter { $0 < 128 }) == [79, 80] }
+            for cap in [5, 14] {
+                let pixels = try blueColumns(track, in: viewer, y: cap).filter { $0 < 128 }
+                #expect(pixels.count > 2 && pixels.first! + pixels.last! == 159)
+            }
+            try viewer.click(Int64(start + 4), in: viewer.stack, xOffset: 8)
+            let summary = name == "one-base" ? "chr1:101–118 · Forward (+) · CIGAR 9M1I5M1D3M"
+                : "chr1:201–220 · Forward (+) · CIGAR 9M3I5M3D3M"
+            try await viewer.expectPanel(name, "Primary · " + summary + " · MAPQ 60\n\(sequence.count) bp insertion after chr1:\(start + 4) · Inserted sequence \(sequence)")
+        }
+    }
+
+    @Test func omittedAllelesAreExplainedAtTheCurrentLocus() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try await indelWindow(files)
+        defer { viewer.window.close() }
+        try await viewer.enterInterval("chr1:305-342")
+        try await viewer.openVCF(expectingFilename: "indels.vcf.gz")
+        let track = try #require(viewer.visibleViews(in: viewer.workspace).first { $0.accessibilityLabel() == "Variant track" })
+        let notice = "Unsupported variants omitted"
+        let unsupported = "Only unsupported variants in view"
+        // A → AT,<DEL> at 309 and two separate records at 409 have identical results.
+        for start in [305, 405] {
+            try await viewer.enterInterval("chr1:\(start)-\(start + 37)")
+            try await waitForView { viewer.hasLabel(notice) && (try? blueColumns(track, in: viewer)) == [79, 80] }
+            let labels = viewer.visibleViews(in: viewer.workspace).compactMap { $0 as? NSTextField }
+            let notices = labels.filter { $0.stringValue == notice }
+            try #require(notices.count == 1)
+            let filename = try #require(labels.first { $0.stringValue == "indels.vcf.gz" })
+            let note = notices[0]
+            #expect(note.frame.midY == filename.frame.midY && !note.frame.intersects(filename.frame))
+            #expect(note.frame.width >= note.intrinsicContentSize.width)
+            #expect(note.frame.height >= note.intrinsicContentSize.height)
+            #expect(viewer.workspace.bounds.contains(note.frame))
+            #expect(filename.frame.height >= filename.intrinsicContentSize.height && filename.frame.width > 0)
+        }
+        try await viewer.enterInterval("chr1:300-10299")
+        // The two insertion boundaries project near points 0.6 and 6.7 at marker zoom's limit.
+        try await waitForView {
+            guard let pixels = try? blueColumns(track, in: viewer) else { return false }
+            return pixels.contains(0) && pixels.contains(6)
+        }
+        try await viewer.enterInterval("chr1:205-242")
+        try await waitForView { (try? blueColumns(track, in: viewer).filter { $0 < 128 }) == [79, 80] }
+        #expect(!viewer.hasLabel(notice))
+        try await viewer.enterInterval("chr1:505-542")
+        try await waitForView { viewer.hasLabel(unsupported) }
+        #expect(!viewer.hasLabel(notice))
+        #expect(try blueColumns(track, in: viewer).isEmpty)
+        try await viewer.enterInterval("chr1:605-642")
+        try await waitForView { viewer.hasLabel("No VCF records in view") }
+        #expect(!viewer.hasLabel(unsupported) && !viewer.hasLabel(notice))
+    }
+
     private func substitutionWindow(_ files: FixtureFiles, sources: Sources) async throws -> InspectionWindow {
         let session = ViewerSession()
         if sources != .reference { try await files.openedSession(fixture: "overview-navigation", session: session) }
@@ -78,10 +171,10 @@ extension NativeVCFOpenTests {
         return try InspectionWindow(session: session) { _, _, choose in choose(selection) }
     }
 
-    private func blueColumns(_ track: NSView, in viewer: InspectionWindow) throws -> [Int] {
+    private func blueColumns(_ track: NSView, in viewer: InspectionWindow, y: Int? = nil) throws -> [Int] {
         let image = try renderTrackBitmap(in: track, window: viewer.window, height: Int(track.bounds.height))
         return (0..<image.pixelsWide).filter { x in
-            guard let color = image.colorAt(x: x, y: image.pixelsHigh / 2)?.usingColorSpace(.deviceRGB) else { return false }
+            guard let color = image.colorAt(x: x, y: y ?? image.pixelsHigh / 2)?.usingColorSpace(.deviceRGB) else { return false }
             return color.alphaComponent > 0.9 && color.blueComponent > color.redComponent + 0.2
                 && color.blueComponent > color.greenComponent + 0.1
         }
