@@ -14,7 +14,7 @@ for defect in missing inconsistent; do
 done
 xcrun clang -I .build/htslib/include scripts/generate-vcf-fixtures.c \
     .build/htslib/lib/libhts.a -lz -o .build/generate-vcf-fixtures
-for fixture in calls empty-declared empty-undeclared panel panel-index panel-length panel-md5 chr2-only substitutions indels split-sites; do
+for fixture in calls empty-declared empty-undeclared panel panel-index panel-length panel-md5 chr2-only substitutions indels split-sites site-selection; do
     source_vcf="Tests/BamdalfKitTests/Fixtures/$fixture.vcf"
     .build/generate-vcf-fixtures "$source_vcf" "$source_vcf.gz"
 done

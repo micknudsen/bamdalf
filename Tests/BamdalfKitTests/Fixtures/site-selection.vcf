@@ -1,0 +1,10 @@
+##fileformat=VCFv4.3
+##contig=<ID=chr1,length=30000>
+##contig=<ID=chr2,length=30000>
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO
+chr1	103	left	C	T	60	PASS	.
+chr1	108	right	G	A	50	PASS	.
+chr1	111	next	T	A	40	PASS	.
+chr2	100	del	ATG	A	30	PASS	.
+chr2	101	sub	T	C	20	PASS	.
+chr2	101	sub2	T	G	10	.	.

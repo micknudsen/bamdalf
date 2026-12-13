@@ -190,10 +190,10 @@ public final class ViewerSession {
         inspection = nil
     }
 
-    func inspect(_ site: VariantSite) {
+    func inspect(_ sites: [VariantSite]) {
         inspectionTask?.cancel()
         inspectionTask = nil
-        inspection = .variant(site)
+        inspection = .variant(sites)
     }
 
     func inspect(_ selection: AlignmentInspection) {
@@ -375,7 +375,7 @@ public final class ViewerSession {
 
     private func refreshInspection(_ selection: PileupInspection?) {
         switch selection {
-        case .variant(let site): inspect(site)
+        case .variant(let sites): inspect(sites)
         case .alignment(let selected): inspect(selected)
         case .depth(let selected): inspect(selected.position)
         case .group(let selected): inspect(selected)

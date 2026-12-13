@@ -74,15 +74,20 @@ the substituted or deleted reference bases, excluding unchanged padding. Blue
 I-shaped markers sit at insertion boundaries. Each alternate allele is
 evaluated independently, including calls with a named or missing filter.
 
-Click a variant marker to highlight it and open the inspector below the pileup.
+Click a variant marker to open the inspector below the pileup. A click selects
+every site at the clicked base or screen point and highlights its visible markers.
 A deletion shows its original VCF position when you click a deleted base.
 Click an insertion at its boundary. Records sharing CHROM, POS and REF
 show one summary of their supported alternate alleles in first-seen order.
 Each record contributing a supported allele has its own row showing its
-complete ALT list, ID, QUAL and FILTER. Clicking
+complete ALT list, ID, QUAL and FILTER.
+
+Panning, zooming and resizing retain the sites selected by the original click.
+Each summary shows **outside current view** while all its markers are offscreen.
+Click a marker again to select the sites at its new screen position. Clicking
 coverage or an alignment switches the same panel to that inspection.
 Closing or replacing the VCF clears its inspection. A rejected replacement
-preserves the selected site.
+preserves the selected sites.
 
 An interval with both supported and unsupported alleles shows **Unsupported
 variants omitted** beside the filename. An interval containing only unsupported

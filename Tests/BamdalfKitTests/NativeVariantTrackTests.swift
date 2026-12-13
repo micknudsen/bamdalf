@@ -67,6 +67,107 @@ extension NativeVCFOpenTests {
         #expect(!viewer.visibleViews(in: viewer.workspace).contains { $0.accessibilityLabel() == "Variant track" })
     }
 
+    private func selectionWindow(_ files: FixtureFiles) async throws -> InspectionWindow {
+        let session = ViewerSession()
+        let bases = String(repeating: "A", count: 30000)
+        let reference = try files.reference("assembly.bref", fasta: ">chr1\n" + bases + "\n>chr2\n" + bases)
+        await session.openReference(reference)
+        let selection = try files.callset("site-selection", named: "selection.vcf.gz", indexes: ["tbi"])
+        return try InspectionWindow(session: session) { _, _, choose in choose(selection) }
+    }
+
+    @Test func overlappingDeletionAndSubstitutionShowTheirOwnOriginalRows() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try await selectionWindow(files)
+        defer { viewer.window.close() }
+        try await viewer.enterInterval("chr2:91-128")
+        try await viewer.openVCF(expectingFilename: "selection.vcf.gz")
+        let track = try viewer.variantTrack()
+        try #require(track.bounds.width == 608)
+        try await waitForView { (try? blueColumns(track, in: viewer)) == Array(160..<192) }
+        try viewer.click(101, in: track)
+        let deletion = "chr2:100 · ATG → A\nALT A · ID del · QUAL 30 · FILTER PASS"
+        let subHeading = "chr2:101 · T → C, G"
+        let substitution = subHeading + "\nALT C · ID sub · QUAL 20 · FILTER PASS\nALT G · ID sub2 · QUAL 10 · FILTER ."
+        try await waitForView("Both original rows appear under their respective sites") {
+            viewer.visibleText.contains(deletion) && viewer.visibleText.contains(substitution)
+        }
+        #expect(viewer.hasLabel("2 sites"))
+        // One point below the fills, each right outline is distinct.
+        #expect(try outlinePixels(track, in: viewer, x: [177, 193], y: 5) == [177, 193])
+        let offscreen = " · outside current view"
+        try await viewer.enterInterval("chr2:102-139")
+        #expect(viewer.visibleText.contains(deletion) && viewer.visibleText.contains(subHeading + offscreen))
+        try await viewer.enterInterval("chr2:103-140")
+        #expect(viewer.visibleText.contains("chr2:100 · ATG → A" + offscreen))
+        #expect(viewer.visibleText.contains(subHeading + offscreen))
+        try await viewer.enterInterval("chr2:101-138")
+        #expect(viewer.visibleText.contains(deletion) && viewer.visibleText.contains(substitution))
+        try await waitForView { (try? blueColumns(track, in: viewer).contains(24)) == true }
+        try viewer.click(102, in: track)
+        try await viewer.expectPanel("chr2:100 · ATG → A", "ALT A · ID del · QUAL 30 · FILTER PASS")
+        #expect(!viewer.visibleText.contains(subHeading))
+        // From a left edge of 101, only the deletion's outer right edge remains.
+        #expect(try outlinePixels(track, in: viewer, x: [17, 33], y: 5) == [33])
+        try await viewer.enterInterval("chr1:101-138")
+        #expect(viewer.hasLabel("outside current view"))
+    }
+
+    @Test func sharedScreenPointRetainsOnlyTheOriginallySelectedSites() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try await selectionWindow(files)
+        defer { viewer.window.close() }
+        viewer.window.setContentSize(NSSize(width: 1032, height: 480))
+        try await viewer.enterInterval("chr1:1-10000")
+        try await viewer.openVCF(expectingFilename: "selection.vcf.gz")
+        let track = try viewer.variantTrack()
+        try #require(track.bounds.width == 1000)
+        try await waitForView { (try? blueColumns(track, in: viewer)) == [10, 11] }
+        try viewer.click(106, in: track) // x = 10.55, the point covering 101–110.
+        let left = "chr1:103 · C → T"
+        let right = "chr1:108 · G → A"
+        try await waitForView { viewer.visibleText.contains(left) && viewer.visibleText.contains(right) }
+        #expect(try outlinePixels(track, in: viewer, x: [10], y: 15) == [10])
+
+        viewer.window.setContentSize(NSSize(width: 640, height: 480))
+        viewer.workspace.layoutSubtreeIfNeeded()
+        try #require(track.bounds.width == 608)
+        // The unselected call at 111 joins 103 and 108 in point 6.
+        #expect(viewer.hasLabel("2 sites"))
+        #expect(!viewer.visibleText.contains("chr1:111"))
+        try await viewer.enterInterval("chr1:101-110")
+        func highlights() throws -> [Int] {
+            // The outline crosses above the center of each selected base at this zoom.
+            try outlinePixels(track, in: viewer, x: [152, 456], y: 15)
+        }
+        try await waitForView { (try? highlights()) == [152, 456] }
+        #expect(viewer.visibleText.contains(left) && viewer.visibleText.contains(right))
+        try viewer.drag(from: 107, to: 104, in: track)
+        try await waitForView {
+            viewer.visibleText.contains(left + " · outside current view")
+                && viewer.visibleText.contains(right + "\nALT A · ID right")
+        }
+        try await viewer.enterInterval("chr1:101-110")
+        try await waitForView { (try? highlights()) == [152, 456] }
+        #expect(!viewer.visibleText.contains("outside current view"))
+        try viewer.click(103, in: track)
+        try await viewer.expectPanel(left, "ALT T · ID left · QUAL 60 · FILTER PASS")
+        #expect(!viewer.visibleText.contains(right))
+        #expect(try highlights() == [152])
+        try await viewer.enterInterval("chr1:1-10000")
+        try await waitForView { (try? blueColumns(track, in: viewer).contains(6)) == true }
+        #expect(viewer.hasLabel(left) && !viewer.visibleText.contains(right))
+        try viewer.click(106, in: track)
+        try await waitForView { viewer.hasLabel("3 sites") && viewer.visibleText.contains("chr1:111 · T → A") }
+    }
+
+    private func outlinePixels(_ track: NSView, in viewer: InspectionWindow, x: [Int], y: Int) throws -> [Int] {
+        let image = try renderTrackBitmap(in: track, window: viewer.window, height: 20)
+        return x.filter { (image.colorAt(x: $0, y: y)?.alphaComponent ?? 0) > 0.5 }
+    }
+
     private func indelWindow(_ files: FixtureFiles) async throws -> InspectionWindow {
         let vcf = try files.callset("indels", named: "indels.vcf.gz", indexes: ["tbi"])
         let session = try await files.openedSession(fixture: "indels")
@@ -388,6 +489,10 @@ extension NativeVCFOpenTests {
 }
 
 private extension InspectionWindow {
+    var visibleText: String {
+        visibleViews(in: workspace).compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: "\n")
+    }
+
     func variantTrack() throws -> NSView {
         try #require(visibleViews(in: workspace).first { $0.accessibilityLabel() == "Variant track" })
     }

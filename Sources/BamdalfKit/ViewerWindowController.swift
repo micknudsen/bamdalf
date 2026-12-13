@@ -486,8 +486,8 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         vcfName.stringValue = vcf?.url.lastPathComponent ?? ""
         vcfName.toolTip = vcf?.url.lastPathComponent
         vcfName.isHidden = vcf == nil
-        let selectedSite: VariantSite.ID? = if case .variant(let site) = session.inspection { site.id } else { nil }
-        variants.show(session.variantTrack, in: presentation, selected: selectedSite)
+        let selectedSites: [VariantSite] = if case .variant(let sites) = session.inspection { sites } else { [] }
+        variants.show(session.variantTrack, in: presentation, selected: Set(selectedSites.map(\.id)))
         omissionNotice.isHidden = !variants.showsOmissionNotice
         filenameBelowIntervalError.isActive = variants.showsOmissionNotice
         variantHeight.constant = variants.isHidden ? 0 : 20
@@ -521,7 +521,8 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         ruler.isHidden = presentation.target == nil
         alignmentScroll.isHidden = presentation.target == nil
         alignmentScroll.hasVerticalScroller = presentation.bamURL != nil
-        inspector.show(session.displayedInspection)
+        let outsideView = Set(selectedSites.filter { !variants.hasMarkerInViewport($0) }.map(\.id))
+        inspector.show(session.displayedInspection, outsideView: outsideView)
         if closedBottom.isActive != (session.inspection == nil) {
             closedBottom.isActive = false
             openBottom.isActive = session.inspection != nil
@@ -542,7 +543,7 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         alignmentScroll.reflectScrolledClipView(alignmentScroll.contentView)
         if session.inspection?.coverageInterval != nil {
             inspector.showVisibilityNote(coverageSpan == nil ? "outside current view" : nil)
-        } else {
+        } else if selectedSites.isEmpty {
             inspector.showVisibilityNote(alignmentStack.selectionVisibilityNote)
         }
         if presentation.sessionID != displayedSessionID {

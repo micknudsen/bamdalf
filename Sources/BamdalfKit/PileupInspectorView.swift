@@ -60,16 +60,27 @@ final class PileupInspectorView: NSView {
         if visibilityLabel.isHidden != (note == nil) { visibilityLabel.isHidden = note == nil }
     }
 
-    func show(_ inspection: PileupInspection?) {
+    func show(_ inspection: PileupInspection?, outsideView: Set<VariantSite.ID>) {
         isHidden = inspection == nil
         mate.isHidden = true
         heading.toolTip = nil
         switch inspection {
-        case .variant(let site):
+        case .variant(let sites):
             mode.stringValue = "Variant"
-            heading.stringValue = site.heading
-            heading.toolTip = site.heading
-            detail.stringValue = site.records.map(\.detail).joined(separator: "\n")
+            let outsideNote = "outside current view"
+            if sites.count == 1, let site = sites.first {
+                showVisibilityNote(outsideView.contains(site.id) ? outsideNote : nil)
+                heading.stringValue = site.heading
+                heading.toolTip = site.heading
+                detail.stringValue = site.recordDetails
+            } else {
+                showVisibilityNote(nil)
+                heading.stringValue = "\(sites.count) sites"
+                detail.stringValue = sites.map { site in
+                    let note = outsideView.contains(site.id) ? " · " + outsideNote : ""
+                    return "\(site.heading)\(note)\n\(site.recordDetails)"
+                }.joined(separator: "\n\n")
+            }
         case .depth(let depth):
             mode.stringValue = "Depth"
             heading.stringValue = depth.heading

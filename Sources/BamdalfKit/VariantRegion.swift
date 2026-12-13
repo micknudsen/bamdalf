@@ -69,6 +69,8 @@ struct VariantSite: Sendable {
         records.append(record)
     }
 
+    var recordDetails: String { records.map(\.detail).joined(separator: "\n") }
+
     var heading: String {
         "\(id.contig):\(formatCoordinate(id.position)) · \(id.reference) → \(alternates.joined(separator: ", "))"
     }
