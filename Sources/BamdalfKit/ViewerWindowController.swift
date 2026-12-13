@@ -521,7 +521,7 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         ruler.isHidden = presentation.target == nil
         alignmentScroll.isHidden = presentation.target == nil
         alignmentScroll.hasVerticalScroller = presentation.bamURL != nil
-        let outsideView = Set(selectedSites.filter { !variants.isVisible($0) }.map(\.id))
+        let outsideView = Set(selectedSites.filter { !variants.hasMarkerInViewport($0) }.map(\.id))
         inspector.show(session.displayedInspection, outsideView: outsideView)
         if closedBottom.isActive != (session.inspection == nil) {
             closedBottom.isActive = false
@@ -541,11 +541,9 @@ public final class ViewerWindowController: NSWindowController, NSTextFieldDelega
         alignmentStack.presentation = presentation
         alignmentScroll.contentView.scroll(to: NSPoint(x: 0, y: CGFloat(presentation.verticalOffset)))
         alignmentScroll.reflectScrolledClipView(alignmentScroll.contentView)
-        if selectedSites.count == 1 {
-            inspector.showVisibilityNote(outsideView.isEmpty ? nil : "outside current view")
-        } else if session.inspection?.coverageInterval != nil {
+        if session.inspection?.coverageInterval != nil {
             inspector.showVisibilityNote(coverageSpan == nil ? "outside current view" : nil)
-        } else {
+        } else if selectedSites.isEmpty {
             inspector.showVisibilityNote(alignmentStack.selectionVisibilityNote)
         }
         if presentation.sessionID != displayedSessionID {

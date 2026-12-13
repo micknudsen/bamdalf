@@ -94,6 +94,8 @@ extension NativeVCFOpenTests {
             viewer.visibleText.contains(deletion) && viewer.visibleText.contains(substitution)
         }
         #expect(viewer.hasLabel("2 sites"))
+        // One point below the fills, each right outline is distinct.
+        #expect(try outlinePixels(track, in: viewer, x: [177, 193], y: 5) == [177, 193])
         let offscreen = " · outside current view"
         try await viewer.enterInterval("chr2:102-139")
         #expect(viewer.visibleText.contains(deletion) && viewer.visibleText.contains(subHeading + offscreen))
@@ -106,6 +108,8 @@ extension NativeVCFOpenTests {
         try viewer.click(102, in: track)
         try await viewer.expectPanel("chr2:100 · ATG → A", "ALT A · ID del · QUAL 30 · FILTER PASS")
         #expect(!viewer.visibleText.contains(subHeading))
+        // From a left edge of 101, only the deletion's outer right edge remains.
+        #expect(try outlinePixels(track, in: viewer, x: [17, 33], y: 5) == [33])
         try await viewer.enterInterval("chr1:101-138")
         #expect(viewer.hasLabel("outside current view"))
     }
@@ -125,6 +129,7 @@ extension NativeVCFOpenTests {
         let left = "chr1:103 · C → T"
         let right = "chr1:108 · G → A"
         try await waitForView { viewer.visibleText.contains(left) && viewer.visibleText.contains(right) }
+        #expect(try outlinePixels(track, in: viewer, x: [10], y: 15) == [10])
 
         viewer.window.setContentSize(NSSize(width: 640, height: 480))
         viewer.workspace.layoutSubtreeIfNeeded()
@@ -134,9 +139,8 @@ extension NativeVCFOpenTests {
         #expect(!viewer.visibleText.contains("chr1:111"))
         try await viewer.enterInterval("chr1:101-110")
         func highlights() throws -> [Int] {
-            let image = try renderTrackBitmap(in: track, window: viewer.window, height: 20)
-            // Center of each base at this zoom. An outline crosses above its eight-point bar.
-            return [152, 456].filter { (image.colorAt(x: $0, y: 15)?.alphaComponent ?? 0) > 0.5 }
+            // The outline crosses above the center of each selected base at this zoom.
+            try outlinePixels(track, in: viewer, x: [152, 456], y: 15)
         }
         try await waitForView { (try? highlights()) == [152, 456] }
         #expect(viewer.visibleText.contains(left) && viewer.visibleText.contains(right))
@@ -157,6 +161,11 @@ extension NativeVCFOpenTests {
         #expect(viewer.hasLabel(left) && !viewer.visibleText.contains(right))
         try viewer.click(106, in: track)
         try await waitForView { viewer.hasLabel("3 sites") && viewer.visibleText.contains("chr1:111 · T → A") }
+    }
+
+    private func outlinePixels(_ track: NSView, in viewer: InspectionWindow, x: [Int], y: Int) throws -> [Int] {
+        let image = try renderTrackBitmap(in: track, window: viewer.window, height: 20)
+        return x.filter { (image.colorAt(x: $0, y: y)?.alphaComponent ?? 0) > 0.5 }
     }
 
     private func indelWindow(_ files: FixtureFiles) async throws -> InspectionWindow {

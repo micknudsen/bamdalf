@@ -96,7 +96,7 @@ final class GenomicVariantView: GenomicTrackView {
     }
 
     /// Evaluate the original selection even while loading another region or above marker zoom.
-    func isVisible(_ site: VariantSite) -> Bool {
+    func hasMarkerInViewport(_ site: VariantSite) -> Bool {
         guard let target = presentation.target, target.reference.utf8.elementsEqual(site.id.contig.utf8) else { return false }
         return site.markers.contains { Shape($0, in: presentation) != nil }
     }
