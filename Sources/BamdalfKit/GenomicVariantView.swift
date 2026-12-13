@@ -30,15 +30,16 @@ final class GenomicVariantView: NSView {
 
     func show(_ content: VariantTrackContent?, in presentation: ViewerPresentation) {
         isHidden = content == nil
-        if case .message(let text) = content {
+        switch content {
+        case .message(let text):
             message.stringValue = text
             message.isHidden = false
-        } else {
+            spans = []
+        case .markers(let markers):
             message.isHidden = true
-        }
-        if case .markers(let markers) = content {
             spans = markers.compactMap { InspectedSpan($0, in: presentation) }
-        } else {
+        case nil:
+            message.isHidden = true
             spans = []
         }
         needsDisplay = true

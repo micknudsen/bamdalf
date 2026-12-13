@@ -36,6 +36,7 @@ int bamdalf_vcf_has_declarations(const bamdalf_vcf *source);
 /* Shared name in the header or selected index. Optional metadata is borrowed from the header. */
 int bamdalf_vcf_contig(const bamdalf_vcf *source, const char *name, const char **length, const char **md5);
 typedef struct bamdalf_vcf_query bamdalf_vcf_query;
+/* The viewer supplies 1-based inclusive endpoints. */
 bamdalf_vcf_query *bamdalf_vcf_query_open(bamdalf_vcf *source, const char *name, int64_t start, int64_t end);
 /* 0 for the borrowed CHROM through FILTER columns, -1 at end, less than -1 for a read error. */
 int bamdalf_vcf_query_next(bamdalf_vcf_query *query, const char **line);

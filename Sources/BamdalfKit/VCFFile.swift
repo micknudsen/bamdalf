@@ -53,7 +53,7 @@ actor VCFFile {
 
     func variants(in interval: GenomicInterval) throws -> VariantRegion {
         try Task.checkCancellation()
-        guard let query = bamdalf_vcf_query_open(handle.pointer, interval.reference, interval.start - 1, interval.end) else {
+        guard let query = bamdalf_vcf_query_open(handle.pointer, interval.reference, interval.start, interval.end) else {
             throw RegionalLoadError(interval: interval, message: "Could not query the selected VCF index.")
         }
         defer { bamdalf_vcf_query_close(query) }

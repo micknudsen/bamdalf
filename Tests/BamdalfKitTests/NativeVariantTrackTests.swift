@@ -50,6 +50,10 @@ extension NativeVariantTrackTests {
         #expect(track.frame.minX == ruler.frame.minX && track.frame.width == 608)
         if sources != .reference {
             let coverage = try viewer.coverageTrack()
+            try viewer.click(104, in: coverage)
+            try await waitForView { viewer.hasLabel("Depth") }
+            let close = try viewer.closeButton()
+            #expect(close.convert(close.bounds, to: viewer.workspace).maxY <= viewer.scroll.frame.minY)
             #expect(track.frame.minY == coverage.frame.maxY && coverage.frame.minY >= viewer.scroll.frame.maxY)
         }
         // 38 bases in 608 points. PASS at 100, LowQual at 104–105 (shared padding),
@@ -115,5 +119,27 @@ extension NativeVariantTrackTests {
         _ = pan.sendAction(pan.action!, to: pan.target) // 10,001–15,001, beyond the last record.
         try await waitForView { viewer.hasLabel("No VCF records in view") }
         #expect(try blueColumns(track, in: viewer).isEmpty)
+    }
+}
+
+extension NativeVariantTrackTests {
+    @Test func fractionalPanKeepsMarkersAtTheInclusiveZoomLimit() async throws {
+        let files = try FixtureFiles()
+        defer { files.remove() }
+        let viewer = try await substitutionWindow(files, sources: .both)
+        defer { viewer.window.close() }
+        try await viewer.enterInterval("chr1:1-10000")
+        try await viewer.openVCF(expectingFilename: "calls.vcf.gz")
+        let track = try #require(viewer.visibleViews(in: viewer.workspace).first { $0.accessibilityLabel() == "Variant track" })
+        try await waitForView { (try? blueColumns(track, in: viewer)) == [0, 6, 7, 607] }
+        let down = try viewer.event(.leftMouseDown, position: 5000)
+        let drag = try viewer.event(.leftMouseDragged, position: 5000, xOffset: -8)
+        let up = try viewer.event(.leftMouseUp, position: 5000, xOffset: -8)
+        viewer.stack.mouseDown(with: down)
+        viewer.stack.mouseDragged(with: drag)
+        defer { viewer.stack.mouseUp(with: up) }
+        // Eight points in this 608-point viewport shift the axis by 131.58 bases.
+        // The call at 10,000 moves left by eight points while the pointer is held.
+        try await waitForView { (try? blueColumns(track, in: viewer)) == [599] }
     }
 }

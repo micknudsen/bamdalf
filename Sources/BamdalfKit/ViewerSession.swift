@@ -74,7 +74,9 @@ public struct ViewerPresentation {
 public final class ViewerSession {
     public private(set) var presentation = ViewerPresentation() {
         didSet {
-            if oldValue.visibleInterval != presentation.visibleInterval { refreshVariants() }
+            if oldValue.target != presentation.target || oldValue.visibleInterval != presentation.visibleInterval {
+                refreshVariants()
+            }
             onPresentationChange?()
         }
     }
@@ -1266,8 +1268,9 @@ public final class ViewerSession {
             variantTrack = .message("No records in this VCF")
             return
         }
-        guard let interval = presentation.visibleInterval else { return }
-        guard interval.end - interval.start < 10_000 else {
+        guard let target = presentation.target, let interval = presentation.visibleInterval else { return }
+        // A fractional pan queries the partly visible neighbor without changing the zoom.
+        guard target.end - target.start < 10_000 else {
             variantTrack = .message("Zoom in to see variants")
             return
         }

@@ -268,7 +268,7 @@ bamdalf_vcf_query *bamdalf_vcf_query_open(bamdalf_vcf *source, const char *name,
     query->source = source;
     int tid = tbx_name2id(source->index, name);
     if (tid >= 0) {
-        query->iterator = tbx_itr_queryi(source->index, tid, start, end);
+        query->iterator = tbx_itr_queryi(source->index, tid, start - 1, end);
         if (!query->iterator) {
             free(query);
             return NULL;
